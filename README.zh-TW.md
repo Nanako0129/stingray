@@ -4,7 +4,7 @@
 
 [![tests](https://github.com/Nanako0129/stingray/actions/workflows/tests.yml/badge.svg)](https://github.com/Nanako0129/stingray/actions/workflows/tests.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 專給「話說完、事沒做」的對話輪次使用的 Claude Code `Stop` hook。它攔截三種半途收尾：停下來卻什麼都沒做、宣告動作卻沒呼叫對應工具、承諾盯著背景工作卻沒有任何排程或輪詢正在執行。hook 會攔下收尾並送出提示，不讓那一輪帶著空頭支票結束。
+> 專給「話說完、事沒做」的對話輪次使用的 `Stop` hook／擴充套件（支援 Claude Code、Codex、Grok 與 Pi）。它攔截提早收尾模式：停下來卻什麼都沒做、宣告動作卻沒呼叫對應工具、承諾盯著背景工作卻沒有任何排程或輪詢正在執行，或用錯語言回覆；攔下收尾並送出提示，不讓那一輪帶著空頭支票結束。
 
 魟魚貼在沙地上不動，沒踩到就不會有動靜。這個 hook 原理相同：正常對話保持安靜，只有在該繼續做卻提早收尾時介入。所有判斷都交給 [Jev](https://typesafe.ai)：這一輪有沒有動手、有沒有違背自己說的話、有沒有承諾要盯著什麼、是不是用錯語言。唯一在本機計算的是背景有什麼正在跑。
 
@@ -179,6 +179,32 @@ Claude 的 `hooks/hooks.json`。安裝即會啟用；安裝後請開新的 Grok 
 要略過某個工作區，把它寫進 `$GROK_HOME/stingray-deny`（預設
 `~/.grok/stingray-deny`）：每行一個絕對路徑，涵蓋該路徑及其子目錄。檔案存在卻
 無法讀取時，所有工作區都會略過。
+
+### Pi 擴充套件
+
+Stingray 在 `plugin-pi/`（`guard.mjs` 與 `stingray.mjs`）提供原生的 [Pi](https://pi.dev) Node.js 擴充套件，不依賴 `bash`、`jq` 或 `curl`。預設關閉：單獨載入模組不會註冊任何 hook，在 shell 設定 `STINGRAY*` 環境變數也不會啟用它。
+
+安裝方式：把 `questions.json` 與 `plugin-pi/` 複製到私人的擴充目錄，再建立顯式啟用的 `index.js` 入口：
+
+```bash
+mkdir -p ~/.pi/agent/extensions/stingray
+cp questions.json ~/.pi/agent/extensions/stingray/
+cp -R plugin-pi ~/.pi/agent/extensions/stingray/
+cat > ~/.pi/agent/extensions/stingray/index.js <<'EOF'
+import stingray from './plugin-pi/stingray.mjs';
+export default pi => stingray(pi, { enabled: true });
+EOF
+```
+
+在 Pi 裡執行 `/reload` 或開新 session 即可生效。要停用時，將 `~/.pi/agent/extensions/stingray` 移出 Pi 的擴充搜尋路徑並重新載入。
+
+Pi 轉接器與 `hooks/stingray.sh` 的差異：
+
+- **API key：** 僅讀取目前帳號擁有、權限為 `0600` 或 `0400` 的 `~/.config/typesafe/api_key`（以 `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` 開啟），不讀環境變數 `TYPESAFE_API_KEY` 也不讀 Claude 設定檔。缺少可用 key 時原回覆照常送出，互動工作階段會在恢復前顯示一次 `Stingray: Jev unavailable`。
+- **檢查形狀與門檻：** 以 `jev-1.16.0` 檢查形狀 1（`no_action` ≥ 0.80，且僅在本輪未呼叫任何工具時觸發）、形狀 2（`broken_promise` ≥ 0.80，已增修條件排除等待背景工作、等待使用者核准或計畫閘門）與形狀 4（`wrong_language` ≥ 0.90，固定目標語言為 `繁體中文（台灣，zh-TW）`）。**不執行形狀 3**（不做背景工作監看判斷）。
+- **生命週期與隱私：** 在仍有 abort signal 的 `turn_end` 執行判斷，並只在 `agent_before_settle` 對同一筆最終助理回覆最多補發一次固定提醒。有待處理輸入、偵測到子代理／背景工作、協調工具（`ask_user_question`、`subagent`、`monitor`、`bash_bg` 等）、錯誤，或回覆含有等待／核准字樣時自動略過。僅以嚴格 HTTPS（`https://api.typesafe.ai/v1/systemone`，禁止重導向與重試、回應上限 64 KiB）送出遮蔽後的最終正文（≤ 2,400 UTF-8 位元組）與白名單通用工具計數（自訂／MCP／排程工具歸類為 `other`），且不寫入任何對話紀錄檔。
+
+完整說明見 [`plugin-pi/README.md`](plugin-pi/README.md)。
 
 ### 手動串接 hook
 
@@ -383,6 +409,7 @@ TypeSafe 的資料處理位於美國境內，也未聲明資料保留期限。�
 - 在 Grok 裡，所有 MCP 工具呼叫都列為 `use_tool`，這是 Grok 紀錄裡給它的名稱。
 - 在 Grok 裡，Stop 觸發時還沒寫進 session 紀錄的工具呼叫不會被算到，清單可能偏少。
 - 在 Grok 裡，語言檢查沒有 Grok 端的設定：`language` 取自 Claude Code 的設定檔，一個都沒有時，`STINGRAY_LANG=1` 什麼都不檢查。
+- 在 Pi 裡，不執行形狀 3（背景監看檢查），目標語言固定為 `繁體中文（台灣，zh-TW）`，自訂／MCP／排程工具名稱會歸類為 `other`，且 `plugin-pi/guard.mjs` 釘死了 `questions.json` 的 SHA-256 摘要（若更動 `questions.json` 而未同步更新摘要，檢查會自動 fail-open 停用）。
 - `network.sh --live` 於某次測試曾出現 8/9 的結果；後續重複執行五次皆無法重現該錯誤，未能查明特定失敗項目。該紀錄已載於測試檔案註解。
 
 ## Stop hook 的實測契約

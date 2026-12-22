@@ -4,7 +4,7 @@
 
 [![tests](https://github.com/Nanako0129/stingray/actions/workflows/tests.yml/badge.svg)](https://github.com/Nanako0129/stingray/actions/workflows/tests.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> A Claude Code `Stop` hook for turns that stop half-done. It catches three premature exit patterns — stopping without taking action, declaring an action without calling the tools to back it up, and claiming to monitor background work while nothing is running — and intercepts the exit with a nudge so the turn does not close on an empty promise.
+> A `Stop` hook / extension (Claude Code, Codex, Grok, and Pi) for turns that stop half-done. It catches premature exit patterns — stopping without taking action, declaring an action without calling the tools to back it up, claiming to monitor background work while nothing is running, or replying in the wrong language — and intercepts the exit with a nudge so the turn does not close on an empty promise.
 
 Stingrays sit motionless on sand until stepped on. This hook operates the same way: silent during normal operation, intervening only when a turn stops prematurely. Every judgement goes to [Jev](https://typesafe.ai): whether the turn did nothing, broke a promise, promised to watch something, or answered in the wrong language. The one thing counted locally is what is running in the background.
 
@@ -186,6 +186,32 @@ directory (`cwd`, which need not be the workspace root), then
 To skip a workspace, list it in `$GROK_HOME/stingray-deny` (default
 `~/.grok/stingray-deny`): one absolute path per line, covering that path and its
 subtree. A deny file that exists but cannot be read skips every workspace.
+
+### Pi extension
+
+Stingray ships a native Node.js extension for [Pi](https://pi.dev) under `plugin-pi/` (`guard.mjs` and `stingray.mjs`), with no `bash`/`jq`/`curl` dependency. It is off by default; loading the module alone does nothing, and shell `STINGRAY*` switches do not enable it.
+
+Install by copying `questions.json` and `plugin-pi/` into a private extension directory and creating an opt-in `index.js` entrypoint:
+
+```bash
+mkdir -p ~/.pi/agent/extensions/stingray
+cp questions.json ~/.pi/agent/extensions/stingray/
+cp -R plugin-pi ~/.pi/agent/extensions/stingray/
+cat > ~/.pi/agent/extensions/stingray/index.js <<'EOF'
+import stingray from './plugin-pi/stingray.mjs';
+export default pi => stingray(pi, { enabled: true });
+EOF
+```
+
+Run `/reload` in Pi or start a new session. To disable it, move `~/.pi/agent/extensions/stingray` outside Pi's extension search path and reload.
+
+How the Pi adapter differs from `hooks/stingray.sh`:
+
+- **API key:** Reads only a user-owned `0600`/`0400` `~/.config/typesafe/api_key` file (opened with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`). It does not read `TYPESAFE_API_KEY` from the environment or Claude settings. Without a usable key, the original answer stands and Pi shows `Stingray: Jev unavailable` once until recovery.
+- **Shapes and thresholds:** Checks shapes 1 (`no_action` ≥ 0.80, only when no tools ran), 2 (`broken_promise` ≥ 0.80, amended so waiting on background work, user approval, or planning gates is not a broken promise), and 4 (`wrong_language` ≥ 0.90, fixed target `繁體中文（台灣，zh-TW）`) against `jev-1.16.0`. **Does not run shape 3** (no background watch check).
+- **Lifecycle and privacy:** Judges at `turn_end` while an abort signal is active, and injects at most one fixed advisory message via `agent_before_settle`. Any pending input, observed subagent/background job, coordination tool (`ask_user_question`, `subagent`, `monitor`, `bash_bg`, etc.), error, or approval/wait wording suppresses the nudge. Sends only redacted final assistant prose (≤ 2,400 UTF-8 bytes) and allowlisted generic tool counts (custom/MCP/cron tools are bucketed into `other`) over strict HTTPS (`https://api.typesafe.ai/v1/systemone`, no redirects or retries, 64 KiB response cap), and writes no conversation logs.
+
+See [`plugin-pi/README.md`](plugin-pi/README.md) for the full adapter notes.
 
 ### Manual hook configuration
 
@@ -390,6 +416,7 @@ Two distinct guards prevent execution loops, avoiding single points of failure:
 - Under Grok, every MCP tool call is listed as `use_tool`, the name Grok's log gives it.
 - Under Grok, a tool call not yet written to the session log when Stop fires is not counted, so the list can come up short.
 - Under Grok, the language check has no Grok-side setting: it takes `language` from Claude Code's settings files, and with none of them present `STINGRAY_LANG=1` checks nothing.
+- Under Pi, shape 3 (background watch check) is not run, the language target is fixed to `繁體中文（台灣，zh-TW）`, custom/MCP/cron tool names are bucketed into `other`, and `plugin-pi/guard.mjs` pins the SHA-256 digest of `questions.json` (editing `questions.json` without updating that digest disables checks cleanly).
 - `network.sh --live` encountered an 8/9 result on a single test run; five subsequent reruns could not reproduce the failure, and the failing check was not identified. This occurrence is documented in test comments.
 
 ## Stop hook facts, measured not read
