@@ -217,7 +217,7 @@ command -v jq || sudo apt install jq  # Debian/Ubuntu
 
 ## API key
 
-每一項檢查都會呼叫 TypeSafe System One（`jev-1.13.0`）：形狀 1、形狀 2、形狀 3 的承諾與對應判斷，以及語言檢查。
+每一項檢查都會呼叫 TypeSafe System One（預設 `jev-1.16.0`）：形狀 1、形狀 2、形狀 3 的承諾與對應判斷，以及語言檢查。
 
 1. 前往 <https://typesafe.ai> 取得 key。
 2. 存入 `~/.config/typesafe/api_key`（`chmod 600`），或設定環境變數 `TYPESAFE_API_KEY`。建議使用檔案儲存，環境變數容易暴露給子行程。
@@ -248,7 +248,7 @@ command -v jq || sudo apt install jq  # Debian/Ubuntu
 
 最小的設定是單獨開 `STINGRAY_SHAPE3=1`：每一輪一個題目，問回覆有沒有承諾要盯著什麼。背景有東西在跑時，同一次請求會再帶第二題（`watch_mismatch`），而且連同工具清單與背景狀態一起送出；即使 `STINGRAY_SHAPE3_JUDGE` 沒開，也會問、也會記錄。
 
-其餘參數設定：`STINGRAY_TAU`（0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串），以及 `STINGRAY_JEV_MODEL`（`jev-1.13.0`，釘死版本以避免分類器無預警變更）。
+其餘參數設定：`STINGRAY_TAU`（0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
 
 ## 什麼東西會離開你的電腦
 
@@ -414,7 +414,8 @@ stingray/
 │   ├── stingray-grok.sh         # Grok 轉接：payload 對應、工具清單、略過清單
 │   ├── turn-tools.jq            # 從 transcript 切出單一對話輪次
 │   └── handoffs.jq              # 交給其他 session、還在等回覆的交辦
-├── questions.json               # 五道 Jev 判斷標準──分類器契約，釘死 jev-1.13.0
+├── plugin-pi/                   # Pi 原生擴充套件（guard.mjs、stingray.mjs、README.md）
+├── questions.json               # 五道 Jev 判斷標準──分類器契約（預設 jev-1.16.0）
 └── tests/
     ├── acceptance.sh            # 離線執行實際 hook：不需 key、不連網
     ├── network.sh               # fail-open 路徑測試；--live 會發送請求至真實端點
@@ -423,6 +424,8 @@ stingray/
     ├── hook-shell.sh            # 用 hooks.json 出貨的直譯器執行 hook
     ├── mutants.sh               # 驗證防護機制在程式碼遭破壞時能否如期攔截
     ├── grok-hook.sh             # 對本機 stub 測 Grok manifest 與轉接腳本
+    ├── pi-guard.test.mjs        # Pi 守衛邏輯與 Jev 契約離線測試
+    ├── pi-stingray.test.mjs     # Pi 擴充生命週期 hook 離線測試
     ├── show-payload.sh          # 於本機擷取實際送出的 payload 位元組
     ├── stub_server.py           # 端點本機替身；--list-modes 可列出支援模式
     └── latency.py               # 比對延遲預算計算 p50 與 p95，超標即以非零狀態退出
@@ -436,6 +439,7 @@ stingray/
 ./tests/network.sh --live    # 發送請求至真實端點，僅傳送合成文字
 ./tests/mutants.sh           # 測試防護機制是否能正確攔截損壞程式碼
 ./tests/grok-hook.sh         # 對本機 stub 測 Grok 轉接；GROK_HOOK_MUTANT=<name> 必須失敗
+node --test tests/pi-guard.test.mjs tests/pi-stingray.test.mjs  # Pi 擴充離線測試
 ./tests/show-payload.sh 50   # 於本機擷取實際送出的 payload 位元組
 ./tests/watch-fixture.sh     # 用標好答案的句子對真實端點測形狀 3；需要 key
 ./tests/promise-fixture.sh   # 用標好答案的回合對真實端點測形狀 2；需要 key

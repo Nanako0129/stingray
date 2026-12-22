@@ -29,7 +29,7 @@ jobs:
 
       - name: Tools present
         run: |
-          for t in bash jq curl perl python3; do
+          for t in bash jq curl perl python3 node; do
             command -v "$t" >/dev/null || { echo "missing: $t"; exit 1; }
           done
 
@@ -82,6 +82,9 @@ jobs:
 
       - name: Grok plugin hook
         run: bash tests/grok-hook.sh
+
+      - name: Pi extension (offline)
+        run: node --test tests/pi-guard.test.mjs tests/pi-stingray.test.mjs
   # `claude plugin update` keys on the version string alone. A hook change under
   # an unchanged version reaches no existing install while the tool reports
   # success, so the version is enforced rather than remembered.

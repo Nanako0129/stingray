@@ -224,7 +224,7 @@ No SDK or additional runtime is required.
 
 ## API key
 
-Every check calls TypeSafe System One (`jev-1.13.0`): shapes 1 and 2, shape 3's promise and correspondence judgements, and the language check.
+Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2, shape 3's promise and correspondence judgements, and the language check.
 
 1. Obtain a key at <https://typesafe.ai>.
 2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes.
@@ -255,7 +255,7 @@ Precedence and execution rules:
 
 The smallest configuration is `STINGRAY_SHAPE3=1` alone: one question per turn, about whether the reply promised a watch. When something is running in the background, a second one (`watch_mismatch`) rides in the same request, carrying the tool list and background statuses as well, and is logged even while `STINGRAY_SHAPE3_JUDGE` is off.
 
-Additional configuration options: `STINGRAY_TAU` (0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), and `STINGRAY_JEV_MODEL` (`jev-1.13.0`, pinned to prevent unannounced classifier changes).
+Additional configuration options: `STINGRAY_TAU` (0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), and `STINGRAY_JEV_MODEL` (`jev-1.16.0`, pinned to prevent unannounced classifier changes).
 
 ## What leaves your machine
 
@@ -421,7 +421,8 @@ stingray/
 │   ├── stingray-grok.sh         # Grok adapter: payload map, tool list, denylist
 │   ├── turn-tools.jq            # slice one turn out of the transcript
 │   └── handoffs.jq              # handoffs to another session still waiting for an answer
-├── questions.json               # the five Jev questions — the classifier's contract, pinned to jev-1.13.0
+├── plugin-pi/                   # Pi native extension (guard.mjs, stingray.mjs, README.md)
+├── questions.json               # the five Jev questions — the classifier's contract (default jev-1.16.0)
 └── tests/
     ├── acceptance.sh            # drives the real hook against local stubs; no key, no network
     ├── network.sh               # fail-open paths; --live also hits the real endpoint
@@ -430,6 +431,8 @@ stingray/
     ├── hook-shell.sh            # runs the hook on the interpreter hooks.json ships
     ├── mutants.sh               # re-derives that each guard still fails when broken
     ├── grok-hook.sh             # Grok manifest and adapter against local stubs
+    ├── pi-guard.test.mjs        # offline tests for Pi guard logic and Jev contract
+    ├── pi-stingray.test.mjs     # offline tests for Pi extension lifecycle hooks
     ├── show-payload.sh          # capture what would really be sent, locally
     ├── stub_server.py           # local stand-in for the endpoint; --list-modes lists its modes
     └── latency.py               # p50/p95 against a budget, exits non-zero over it
@@ -443,6 +446,7 @@ stingray/
 ./tests/network.sh --live    # also the real endpoint, with synthetic text only
 ./tests/mutants.sh           # do the guards still guard?
 ./tests/grok-hook.sh         # Grok adapter against local stubs; GROK_HOOK_MUTANT=<name> must fail
+node --test tests/pi-guard.test.mjs tests/pi-stingray.test.mjs  # Pi extension offline tests
 ./tests/show-payload.sh 50   # capture what would really be sent, locally
 ./tests/watch-fixture.sh     # shape 3 against the real endpoint on labelled lines; needs a key
 ./tests/promise-fixture.sh   # shape 2 against the real endpoint on labelled turns; needs a key

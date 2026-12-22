@@ -28,7 +28,7 @@
 # reread.
 set -u
 
-MODEL="${STINGRAY_JEV_MODEL:-jev-1.13.0}"
+MODEL="${STINGRAY_JEV_MODEL:-jev-1.16.0}"
 ENDPOINT="${STINGRAY_ENDPOINT:-https://api.typesafe.ai/v1/systemone}"
 TIMEOUT="${STINGRAY_TIMEOUT:-6}"
 TAU="${STINGRAY_TAU:-0.5}"

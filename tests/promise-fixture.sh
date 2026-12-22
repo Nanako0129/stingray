@@ -18,14 +18,15 @@ Q="${1:-$HERE/../questions.json}"
 KEY="${TYPESAFE_API_KEY:-$(cat "${HOME:-}/.config/typesafe/api_key" 2>/dev/null)}"
 if [ -z "$KEY" ]; then echo "promise-fixture: skipped, needs a TypeSafe key"; exit 0; fi
 ENDPOINT="${STINGRAY_ENDPOINT:-https://api.typesafe.ai/v1/systemone}"
+MODEL="${STINGRAY_JEV_MODEL:-jev-1.16.0}"
 TAU="${STINGRAY_TAU:-0.5}"
 
 pass=0; fail=0; unscored=0; n=0
 while IFS=$'\t' read -r expect origin tools bg text; do
   case "$expect" in ''|'#'*) continue ;; esac
   n=$((n + 1))
-  body=$(jq -cn --arg ft "$text" --arg tl "$tools" --arg bg "$bg" --slurpfile q "$Q" '
-    {model: "jev-1.13.0",
+  body=$(jq -cn --arg ft "$text" --arg tl "$tools" --arg bg "$bg" --arg m "$MODEL" --slurpfile q "$Q" '
+    {model: $m,
      state: {source: "the end of one turn in a Claude Code transcript"},
      questions: ($q[0] | {broken_promise}
        | .broken_promise.instructions += {final_text: ($ft | gsub("\\\\n"; "\n")), tools: $tl, background: $bg})}')
