@@ -73,7 +73,9 @@ const TOOL_ALLOWLIST = new Map([
 
 const HARD_SECRET_PATTERNS = Object.freeze([
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----/,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/,
+  // As in hooks/stingray.sh: sk- counts wherever it stands, except as the end of
+  // one of these words, so that a key after a color code or %3D is caught too.
+  /(?:%[0-9a-f]{2}|(?<!ta|di|ri|de|ma|fla|ca|ba|kio|whi|bri|fri|du|hu|tu|mu|ru|basili|asteri|obeli|tamari|(?<![a-z])a))sk-[A-Za-z0-9_-]{16,}/i,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bglpat-[A-Za-z0-9_-]{16,}\b/,

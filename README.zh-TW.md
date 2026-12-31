@@ -303,7 +303,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 請求送出前會經過兩道憑證防護：
 1. 遮蔽管線第一階段移除 `Authorization` 標頭、獨立的 Bearer 或 Basic 權杖、名稱為 `api_key`、`auth_token`、`secret`、`password` 的欄位，以及 `github_pat_`。
-2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。只是以 `sk` 結尾的字（例如 `task-…`）不算。一旦命中即刻取消發送，該對話輪次正常結束。
+2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。常見的以 `sk` 結尾的字（例如 `task-…`、`disk-…`）不算。文字在截斷之前也會先掃描一次。一旦命中即刻取消發送，該對話輪次正常結束。
 
 ### 檢視實際送出的內容
 

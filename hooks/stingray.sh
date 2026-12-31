@@ -251,10 +251,10 @@ fields=$(jq -r '
            "failed", "error", "errored", "killed", "stopped", "terminated",
            "cancelled", "canceled", "exited", "timeout", "timed_out"] | index($st) == null)] | length)
       + ((.session_crons // []) | length)) catch "unknown"),
-    f("bg_text"; try (
-      [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)")"),
-        ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)")") ]
-      | if length == 0 then "nothing running or scheduled" else join("\n| ") end) catch "") end' 2>/dev/null)
+    f("bg_text"; def own: tostring | gsub("[\u0001\u0002]"; ""); try (
+      [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)" | own)"),
+        ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)" | own)") ]
+      | if length == 0 then "nothing running or scheduled" else join("\n\u0002| ") end) catch "") end' 2>/dev/null)
 eval "$fields"
 
 # ── Loop protection ───────────────────────────────────────────────────────────
@@ -456,11 +456,12 @@ if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
         | jq -rs -f "$HERE/handoffs.jq" 2>/dev/null); then
       # Not read from a here-string: bash writes that to a temporary file, and with
       # nowhere to put one the hook ended in an error instead of a message.
+      sep=$'\002| '
       set -f; IFS=$'\n'
       for one in $handoffs; do
         running=$((running + 1))
         ho_text="$ho_text${ho_text:+
-| }awaiting a reply from another Claude session: $one"
+$sep}awaiting a reply from another Claude session: $one"
       done
       unset IFS; set +f
     else
@@ -536,12 +537,32 @@ done
 # redact_text message keeps the end of the text, 2,400 bytes: about 800 CJK
 # characters. redact_text background puts the list on one line and shortens
 # its items to 6,000 in all. Both cut after redacting, since a cut could split a fence or a path.
+#
+# secret() is the one definition of a secret. It is asked twice: here, before
+# anything is cut, since a cut through a key leaves a piece no pattern knows, and
+# again on the finished request, which also carries tool names.
+#
+# sk- counts wherever it stands, except as the end of the words listed below;
+# "task-..." held every turn that named such a branch. The words are listed, not
+# what may come before a key: in JSON that can be the last letter of an escape
+# (\n, \uff1a), of a color code or of %3D, and each case missed is a key sent.
+# Those are blanked first, so none of them can be read as part of a word.
+SECRET_SUB='
+  sub secret {
+    my $t = shift;
+    return 1 if $t =~ /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+    $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*[A-Za-z]/ /gi;
+    $t =~ s/\\u[0-9a-f]{4}|\\.|%[0-9a-f]{2}/ /gi;
+    $t =~ s/(?:ta|di|ri|de|ma|fla|ca|ba|kio|whi|bri|fri|du|hu|tu|mu|ru|basili|asteri|obeli|tamari|(?<![a-z])a)sk-/ /gi;
+    return $t =~ /sk-[A-Za-z0-9_-]{16,}/;
+  }
+'
 redact_text() {
   # Credential shapes first: an Authorization header or a token-looking field
   # must not survive into the request, and the outgoing scan covers only sk-,
   # GitHub, AWS and PEM. A cron prompt is free text written by the model and can
   # carry a curl command with a header in it.
-  perl -0777 -se '
+  perl -0777 -se "$SECRET_SUB"'
     $_ = <STDIN>; $_ = "" unless defined;
     s/\bAuthorization\s*:\s*\S+(\s+\S+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
@@ -562,6 +583,7 @@ redact_text() {
       my $q = quotemeta $w; s/\b$q\b/<project>/gi;
     }
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
+    exit 10 if secret($_);
     if ($kind eq "message") {
       s/\n+\z//;
       $_ = substr($_, -2400) if length > 2400;
@@ -570,17 +592,19 @@ redact_text() {
       # Unicode spaces (U+3000, U+2028 and the rest) are written out.
       $_ = "" if /\A(?:\s|\xC2[\x85\xA0]|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80)*\z/;
     } else {
-      s/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//;
-      my @items = split /\n(?=\| )/;
-      tr/\n/ /, tr/\x01//d for @items;
-      my $size = length join " ", @items;
-      if ($size > 6000) {                     # each gives way, none is dropped
-        my $room = int(6000 / @items) - 1;
-        for (@items) {
-          next if length($_) <= $room;
-          $_ = substr($_, 0, $room > 0 ? $room : 0);
-          s/[\xC0-\xFF][\x80-\xBF]*\z//;       # a character the cut may have split
+      s/:[ \t]*\n?\x01?[ \t]*\n?(?=\x02|\z)/:\n(description withheld)\n/g; s/\n\z//;
+      my @items = split /\n(?=\x02)/;
+      tr/\n/ /, tr/\x01\x02//d for @items;
+      # Over 6,000 bytes the longest items give way and the short ones stay whole:
+      # shortest first, each may take an equal share of what is still free.
+      my ($left, $n) = (6000 - $#items, scalar @items);
+      for my $i (sort { length $items[$a] <=> length $items[$b] } 0 .. $#items) {
+        my $share = $left > 0 ? int($left / $n) : 0;
+        if (length $items[$i] > $share) {
+          $items[$i] = substr($items[$i], 0, $share);
+          $items[$i] =~ s/[\xC0-\xFF][\x80-\xBF]*\z//;   # a character the cut may have split
         }
+        $left -= length $items[$i]; $n--;
       }
       $_ = join " ", @items;
     }
@@ -593,8 +617,13 @@ redact_text() {
 # below (perl -CSD) died on the first one with "Malformed UTF-8 character (fatal)"
 # and printed nothing, and wrong_language was asked about an empty final_text. A
 # real zh-TW reply cut that way was blocked at 0.55 (2026-10-01). See case L11.
-redacted=$(printf '%s' "$last" | redact_text message) \
-  || unavailable perl "unavailable — perl failed" "perl failed while removing private text, so no turn is being judged."
+redact_failed() {  # redact_failed <status of redact_text>
+  [ "$1" = 10 ] && unavailable secret "payload held — secret pattern in outgoing request" \
+    "a turn was not judged, because the text to send looks like it holds a secret."
+  unavailable perl "unavailable — perl failed" \
+    "perl failed while removing private text, so nothing was sent and no turn is being judged."
+}
+redacted=$(printf '%s' "$last" | redact_text message) || redact_failed $?
 
 # The language question sees language NAMES replaced by a placeholder. Asked
 # whether a reply is in 繁體中文, Jev reads a reply that merely mentions 簡體中文
@@ -678,7 +707,8 @@ fi
 # tests/acceptance.sh" erased every other item, and the list went out as
 # unavailable. An item left with no description says that it was withheld, so
 # that it does not read as work with nothing to it. The \u0001 keeps a description
-# that begins with ">" from being dropped as a quoted line. tr joins the lines
+# that begins with ">" from being dropped as a quoted line, and \u0002 marks where
+# an item begins, which "| " cannot: a table in a prompt has it on every row. tr joins the lines
 # again and removes it. The list itself is built where the payload is read.
 [ -n "$bg_text" ] || bg_text="background list unavailable"
 # Only the session's name leaves the machine for a handoff, never the message.
@@ -686,13 +716,13 @@ if [ -n "$handoffs" ]; then
   case "$bg_text" in
     "nothing running or scheduled") bg_text="$ho_text" ;;
     *) bg_text="$bg_text
-| $ho_text" ;;
+$sep$ho_text" ;;
   esac
 fi
 # A scheduled prompt has no length limit and this text goes into up to three
 # questions. The body goes to curl as one config line, whose length some versions
 # are said to limit (not measured; 1.3 MB passed on 8.7.1).
-bg_text=$(printf '%s' "$bg_text" | redact_text background)
+bg_text=$(printf '%s' "$bg_text" | redact_text background) || redact_failed $?
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
@@ -733,26 +763,12 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # also carries tool names taken from the transcript, background statuses and the
 # question text; scanning only the redacted message left those uncovered while
 # the README claimed the outgoing bytes were scanned.
-# sk- counts wherever it stands, except as the end of task, disk, risk, desk,
-# mask, flask or ask, which held every turn that named a "task-..." branch. The
-# exceptions are listed, not what may come before a key: in JSON that can be the
-# last letter of an escape (\n, \uff1a), of a color code or of %3D, and each such
-# case missed is a key sent. An escape right before sk- is therefore never read as
-# one of the words.
 #
 # perl answers 10 for a secret and 11 for none. Anything else means that nothing
 # was scanned, and then nothing is sent.
-printf '%s' "$body" | perl -0777 -ne '
-  exit(/(?:\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|(?<![Tt]a)(?<![Dd]i)(?<![Rr]i)(?<![Dd]e)(?<![Mm]a)(?<!la)(?<![^A-Za-z][Aa])(?<!\\[nrt][Aa]))sk-[A-Za-z0-9_-]{16,}
-    |gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----/x ? 10 : 11)' 2>/dev/null
-case $? in
-  11) ;;
-  10)
-  unavailable secret "payload held — secret pattern in outgoing request" \
-    "a turn was not judged, because the text to send looks like it holds a secret."
-    ;;
-  *) unavailable perl "unavailable — perl failed" "perl failed while looking for secrets, so nothing was sent and no turn is being judged." ;;
-esac
+printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_) ? 10 : 11)' 2>/dev/null
+scanned=$?
+[ "$scanned" = 11 ] || redact_failed "$scanned"
 
 # The question set is part of the classifier's contract, so its hash is logged
 # with every decision: changing one line of criteria moves the whole score

@@ -650,6 +650,8 @@ check "30.4 a key after a terminal color code → held" "$(mk "$(printf 'Key \03
 check "30.5 a key in colored grep output → held" "$(mk "$(printf 'key \033[01;31m\033[Ksk-abcdefghijklmnop1234')" '[]' sess-30e)" 0 "payload held" \
   STINGRAY=1 "${ZEROS[@]}"
 check "30.6 a key after a percent escape → held" "$(mk "token%3Dsk-abcdefghijklmnop1234" '[]' sess-30f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "30.8 a key after an escape that spells the end of a word → held" "$(mk "token%DEsk-abcdefghijklmnop1234" '[]' sess-30h)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
 check "30.7 the other words → sent" \
   "$(mk "Done: disk-usage-monitor-daemon, Risk-assessment-framework, desk-booking-service-api, ask-the-user-about-release.
 ask-again-about-the-release and mask-the-project-names too." '[]' sess-30g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
@@ -824,12 +826,37 @@ result "46.1 the handoff is still in the list" \
 mkdir -p "$TMP/noscan"
 cat >"$TMP/noscan/perl" <<SHIM
 #!/bin/bash
-case "\$*" in *AKIA*) exit 1 ;; esac
+case "\$*" in *"? 10 : 11"*) exit 1 ;; esac
 exec "$REAL_PERL" "\$@"
 SHIM
 chmod +x "$TMP/noscan/perl"; : >"$TMP/captured-ZERO"
 check "47 the secret scan fails → pass" "$(mk "$NEUTRAL" '[]' sess-47)" 0 "perl failed" PATH="$TMP/noscan:$PATH" STINGRAY=1 "${ZEROS[@]}"
 result "47.1 nothing was sent" [ ! -s "$TMP/captured-ZERO" ]
+
+# 48. The rest of the background list's room: a table in a prompt is one item, and
+#     what short items leave free goes to the long one.
+check "48.1 a table of 200 rows in a prompt, and a handoff → sent" \
+  "$(ho_mk "$TMP/ho-pending.jsonl" sess-48a | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("table\n" + ("| cell one | cell two and more |\n" * 200))}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "48.2 the handoff is whole" \
+  jq -e '.questions.no_action.instructions.background | endswith("| awaiting a reply from another Claude session: win-94")' "$(last_sent)"
+check "48.3 one long prompt and 19 short tasks → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[range(19) | {id:"t\(.)",type:"shell",status:"running",description:"poll \(.)"}]')" sess-48b \
+     | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("word " * 1180)}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "48.4 the room is used" \
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5900 and . <= 6000' "$(last_sent)"
+
+# 49. A key the cut would go through: its end alone matches no pattern.
+check "49.1 a key across the message cut → held" \
+  "$(mk "Key sk-$(printf 'aB3%.0s' $(seq 1 20)) then $(printf 'word %.0s' $(seq 1 473)) end." '[]' sess-49a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "49.2 a key at the end of a long prompt → held" \
+  "$(mk "$NEUTRAL" '[]' sess-49b | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:(("word " * 1300) + "AKIAABCDEFGHIJKLMNOP")}]')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "49.3 kiosk, whisk and basilisk → sent" "$(mk "Merged kiosk-mode-configuration-page, whisk-integration-test-suite and basilisk-render-engine-tests." '[]' sess-49c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
+# 50. What only the scan of the finished request sees: tool names are not redacted.
+{ jq -cn '{type:"user",promptId:"11111111-2222-3333-4444-555555555555",message:{content:"b"}}'
+  jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"mcp__AKIAABCDEFGHIJKLMNOP__get"}]}}'; } >"$TMP/tool-key.jsonl"
+check "50 a key in a tool's name → held" \
+  "$(mk "$NEUTRAL" '[]' sess-50 | jq -c --arg t "$TMP/tool-key.jsonl" '.transcript_path=$t')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
