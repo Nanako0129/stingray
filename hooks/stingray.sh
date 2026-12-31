@@ -580,15 +580,18 @@ redact_text() {
     # would join what stands around them: "a", \x01, "sk-..." read as "ask-...".
     tr/\x01\x02/  / if $kind eq "message";
     # Code blocks go first: the rules for headers and fields took an opening fence
-    # for the value, and what the block held was sent.
-    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
+    # for the value, and what the block held was sent. \x03 stands where one was, so
+    # that those rules do not take the sentence after it either.
+    tr/\x03/ /;
+    s/```(?:(?!\x02).)*?```/ \x03 /gs;     # fenced code blocks (paired, within one item)
     # Before those rules, which took this header and left the key. One with no key
     # after it is only a mention; a long name after that has no digit in it.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
-    s/\bAuthorization\s*:\s*[^\s\x02]+(\s+[^\s\x02]+)?/Authorization: <redacted>/gi;
+    s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
+    tr/\x03/ /;
     s/^\s*>.*$/ /mg;                       # block quotes
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
@@ -611,8 +614,11 @@ redact_text() {
         my $q = quotemeta $w; s/$l$q$r/<project>/gi;
       }
     };
-    # A project named "msk-..." would hold every reply that names it.
-    $mask->(grep { /[A-Za-z0-9]sk-/i } @names);
+    # A project named "msk-..." would hold every reply that names it. Not after a
+    # hyphen: "sk-task-runner-<secret>" is a key, also in a folder named task-runner.
+    for my $w (grep { /[A-Za-z0-9]sk-/i } @names) {
+      my $q = quotemeta $w; s/(?<![A-Za-z0-9_-])$q(?![A-Za-z0-9_])/<project>/gi;
+    }
     # Before the rules that replace a part of a word: "sk-proj-..." in a folder
     # named proj, or a key with a run of hex, was cut in two and its rest sent.
     exit 10 if secret($_);

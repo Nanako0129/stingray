@@ -919,6 +919,11 @@ result "53.16 nothing of the blocks" \
   jq -e --arg t "$T" '.questions.no_action.instructions.final_text | (contains($t) or contains("hunter2")) | not' "$(last_sent)"
 check "53.19 short words the user listed → sent" "$(mk '禪 的測試都過了，QA 也過了，QA-lab 可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=" QA-lab , 禪,QA" "${ZEROS[@]}"
 result "53.20 they are masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project> 的") and contains("，<project> 也") and contains("，<project> 可以")' "$(last_sent)"
+check "53.24 a key with such a name in it → held" "$(mk "Key sk-task-runner-$K ok." '[]' sess-53u | jq -c '.cwd="/tmp/task-runner"')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.25 a sentence after a code block that follows a header or a field → sent" \
+  "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\n要我繼續部署嗎？\npassword:\n```\nx\n```\nThe-build passed today.')" '[]' sess-53v)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.26 both sentences are whole" \
+  jq -e '.questions.no_action.instructions.final_text | contains("要我繼續部署嗎？") and contains("The-build passed today.")' "$(last_sent)"
 check "53.21 a project whose name holds sk- → sent" \
   "$(mk 'msk-cluster-production-east is done, tests pass.' '[]' sess-53s | jq -c '.cwd="/tmp/msk-cluster-production-east"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "53.22 names that begin or end with punctuation → sent" \
