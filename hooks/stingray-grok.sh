@@ -126,6 +126,9 @@ if [ -n "${GROK_PLUGIN_DATA:-}" ] && [ -z "${STINGRAY_STATE_DIR:-}" ]; then
   export STINGRAY_STATE_DIR="$GROK_PLUGIN_DATA"
 fi
 unset STINGRAY_QUESTIONS
+# Set when Grok was started from inside Claude Code, and naming that session's
+# project, not this one.
+unset CLAUDE_PROJECT_DIR
 # Grok honours JSON on stdout over the exit code, so only stderr and rc pass.
 printf '%s' "$payload" | /bin/bash "$HERE/stingray.sh" >/dev/null
 rc=$?

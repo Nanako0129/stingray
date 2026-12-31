@@ -618,6 +618,49 @@ check "28 transcript with an earlier turn → sent" \
 result "28.1 only this turn's tools are listed" \
   jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' <(tail -n 1 "$TMP/captured-ZERO")
 
+# 29. The project's language, from a subdirectory. cwd is where the session has
+#     cd'd to; CLAUDE_PROJECT_DIR is where it started and where settings are read.
+mkdir -p "$TMP/langproj/.claude" "$TMP/langproj/src" "$TMP/cfg-en"
+echo '{"language":"zh-TW"}' >"$TMP/langproj/.claude/settings.json"; echo '{"language":"en"}' >"$TMP/cfg-en/settings.json"
+check "29 language set in the project, cwd in a subdirectory → asked" \
+  "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-29 | jq -c --arg c "$TMP/langproj/src" '.cwd=$c')" 0 "-" \
+  STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$TMP/cfg-en" CLAUDE_PROJECT_DIR="$TMP/langproj" "${ZEROS[@]}"
+result "29.1 asked about the project's language, not the user's" \
+  jq -e '.questions.wrong_language.instructions.language | contains("zh-TW")' <(tail -n 1 "$TMP/captured-ZERO")
+
+# 30. The secret scan and words that end in "sk". The second message puts a key
+#     right after a line break, which the scan sees as the letter n.
+check "30.1 a task- name is not a key → sent" "$(mk "The branch task-queue-refactor-phase-two is ready." '[]' sess-30a)" 0 "-" \
+  STINGRAY=1 "${ZEROS[@]}"
+check "30.2 a key at the start of a line → held" "$(mk "The key is
+sk-abcdefghijklmnop1234 now." '[]' sess-30b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+
+# 31. A threshold awk cannot read as a number.
+check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
+  STINGRAY=1 STINGRAY_TAU=0,5 "${JEV[@]}" "$(to "$UNDER_PORT")"
+check "31.2 STINGRAY_TAU=50% at 0.6 → block" "$(mk "$NEUTRAL" '[]' sess-31b)" 2 "did nothing at all" \
+  STINGRAY=1 STINGRAY_TAU=50% "${JEV[@]}" "$(to "$NOACT_PORT")"
+check "31.3 a valid STINGRAY_TAU is kept → pass" "$(mk "$NEUTRAL" '[]' sess-31c)" 0 "-" \
+  STINGRAY=1 STINGRAY_TAU=.8 "${JEV[@]}" "$(to "$NOACT_PORT")"
+
+# 32. The background list. A status nobody has listed is work under way, and an
+#     item redaction empties does not take the others with it.
+check "32.1 a task that is pending → pass" \
+  "$(mk "$WATCH_PLAIN" '[{"id":"b","type":"shell","status":"pending","description":"poll"}]' sess-32a)" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+check "32.2 one item names a file → sent" \
+  "$(mk "$NEUTRAL" '[{"id":"b","type":"shell","status":"running","description":"Run tests/acceptance.sh"},{"id":"a","type":"agent","status":"running","description":"Fresh verifier"}]' sess-32b)" 0 "-" \
+  STINGRAY=1 "${ZEROS[@]}"
+result "32.3 the other item still arrives" \
+  jq -e '.questions.no_action.instructions.background | contains("running: | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+
+# 33. A long scheduled prompt does not use up the hook's 10 seconds. 20 KB took
+#     bash 3.2 about a minute.
+LONG_CRON=$(mk "$NEUTRAL" '[]' sess-33 | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("word " * 4000)}]')
+t33=$SECONDS
+check "33 20 KB scheduled prompt → sent" "$LONG_CRON" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "33.1 in under 5 seconds" [ $((SECONDS - t33)) -lt 5 ]
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

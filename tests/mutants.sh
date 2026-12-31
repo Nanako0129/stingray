@@ -183,10 +183,15 @@ mutate "claim-range-unchecked" "23.1" '.answers.watch_claim.noul
 mutate "lang-range-unchecked" "23.2" '.answers.wrong_language.noul
   | select(type == "number" and . >= 0 and . <= 1)' '.answers.wrong_language.noul'
 mutate "any-answer-ends-it" "24.1" '(($answered[$snd.to] // -1) < $snd.k)' '($answered[$snd.to] == null)' handoffs.jq
-mutate "completed-is-running" "24.4" 'select(.status=="running")' 'select(true)'
+mutate "completed-is-running" "24.4" 'IN("completed",' 'IN("ended",'
 mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || exit 0' '2>/dev/null >"$count_file" || :'
 mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
+mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$(j '"'.cwd'"')}' '$(j '"'.cwd'"')'
+mutate "task-is-a-key" "30.1" '(^|[^A-Za-z0-9]|\\[nrt])sk-' 'sk-'
+mutate "key-after-newline" "30.2" '|\\[nrt])sk-' ')sk-'
+mutate "tau-unchecked" "31.1" '|| TAU=0.5' '|| :'
+mutate "background-on-one-line" "32.3" 'join("\n| ")' 'join(" | ")'
 
 wait
 for n in "${names[@]}"; do

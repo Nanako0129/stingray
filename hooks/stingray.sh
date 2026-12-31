@@ -33,6 +33,9 @@ ENDPOINT="${STINGRAY_ENDPOINT:-https://api.typesafe.ai/v1/systemone}"
 TIMEOUT="${STINGRAY_TIMEOUT:-6}"
 SECONDS=0   # time spent so far; the request is given less when it starts late
 TAU="${STINGRAY_TAU:-0.5}"
+# awk compares a value it cannot read as a number by its text, so "0,5" blocked
+# at a score of 0.1 and "50%" never blocked. Anything outside 0-1 takes the default.
+[[ "$TAU" =~ ^(0?\.[0-9]+|1(\.0*)?)$ ]] || TAU=0.5
 MAX_BLOCKS="${STINGRAY_MAX_BLOCKS:-3}"
 # User input. A non-integer would make the later -ge test error out, and since
 # that test is an if condition the hook would continue with no ceiling at all.
@@ -294,7 +297,12 @@ rather than simply stopping."
 # ── Language: whether to ask Jev, and about which language ───────────────────
 # The judgement is made in the Jev section below. Nothing blocks here.
 lang_setting() {  # lang_setting; prints the configured language, or nothing
-  lcwd=$(j '.cwd')
+  # Claude Code reads a project's settings from the directory the session started
+  # in. cwd follows every cd: from a subdirectory the project's language was not
+  # found, and the user-level one blocked correct replies. 314 of 2,421 real stops
+  # had a cwd other than the session's first (2026-12-31). The Codex and Grok
+  # adapters unset the variable, so there it is cwd.
+  lcwd="${CLAUDE_PROJECT_DIR:-$(j '.cwd')}"
   for f in ${lcwd:+"$lcwd/.claude/settings.local.json" "$lcwd/.claude/settings.json"} \
            "${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/settings.json"; do
     v=$(jq -r '.language // empty' "$f" 2>/dev/null)
@@ -333,7 +341,12 @@ shape3_ask=0; watch_ask_match=0; running=-1
 if [ "$shape3_on" = "1" ] && \
    [ "$(printf '%s' "$input" | jq '(.background_tasks | type) == "array"' 2>/dev/null)" = "true" ]; then
   running=$(printf '%s' "$input" | jq '
-    ([.background_tasks[]? | select(.status=="running")] | length)
+    # A status is only called "current task status" in the hooks reference, with
+    # no list of values, so what is not known to have ended counts as running.
+    ([.background_tasks[]? | select((.status | tostring | ascii_downcase)
+        | IN("completed", "complete", "done", "finished", "succeeded", "success",
+             "failed", "error", "errored", "killed", "stopped", "terminated",
+             "cancelled", "canceled", "exited", "timeout", "timed_out") | not)] | length)
     + ((.session_crons // []) | length)' 2>/dev/null)
   case "$running" in ''|*[!0-9]*) running=-1 ;; esac
   transcript_file=$(j '.transcript_path')
@@ -409,6 +422,7 @@ fi
 # discoverable from here, so that list is the only way to cover them.
 hook_cwd=$(j '.cwd')
 names="$(basename "${hook_cwd:-}" 2>/dev/null)"
+[ -n "${CLAUDE_PROJECT_DIR:-}" ] && names="$names,$(basename "$CLAUDE_PROJECT_DIR")"
 if [ -d "${hook_cwd:-}" ]; then
   origin=$(git -C "$hook_cwd" remote get-url origin 2>/dev/null)
   [ -n "$origin" ] && names="$names,$(basename "${origin%.git}")"
@@ -544,22 +558,29 @@ fi
 # deleted and reads the recorded request body: every question's
 # instructions.background is "background list unavailable", and with the old
 # expression restored it is "nothing running or scheduled".
+# Redaction drops a whole line that holds a path or a file name, so each status,
+# description and separator is on its own: on one line, a single "Run
+# tests/acceptance.sh" erased every other item, and the list went out as
+# unavailable. tr joins them again below.
 bg_text=$(printf '%s' "$input" | jq -r '
   if (.background_tasks | type) != "array" then empty else
-  [ (.background_tasks[] | "\(.status): \(.description // "(no description)")"),
-    ((.session_crons // [])[]? | "scheduled: \(.prompt // "(no prompt)")") ]
-  | if length == 0 then "nothing running or scheduled" else join(" | ") end end' 2>/dev/null)
+  [ (.background_tasks[] | "\(.status):\n\(.description // "(no description)")"),
+    ((.session_crons // [])[]? | "scheduled:\n\(.prompt // "(no prompt)")") ]
+  | if length == 0 then "nothing running or scheduled" else join("\n| ") end end' 2>/dev/null)
 [ -n "$bg_text" ] || bg_text="background list unavailable"
 # Only the session's name leaves the machine for a handoff, never the message.
 if [ -n "$handoffs" ]; then
   ho_text=$(printf '%s\n' "$handoffs" | sed 's/^/awaiting a reply from another Claude session: /' | paste -sd'|' - | sed 's/|/ | /g')
   case "$bg_text" in
     "nothing running or scheduled") bg_text="$ho_text" ;;
-    *) bg_text="$bg_text | $ho_text" ;;
+    *) bg_text="$bg_text
+| $ho_text" ;;
   esac
 fi
 bg_text=$(printf '%s' "$bg_text" | redact_text | tr '\n' ' ')
-[ -n "${bg_text// /}" ] || bg_text="background list unavailable"
+# Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
+# scheduled prompt has no length limit.
+case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
 
 # watch_mismatch is asked only when something is running, alongside watch_claim:
 # with nothing running, the count has already decided that a promise, if one was
@@ -596,7 +617,10 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # also carries tool names taken from the transcript, background statuses and the
 # question text; scanning only the redacted message left those uncovered while
 # the README claimed the outgoing bytes were scanned.
-if printf '%s' "$body" | grep -qE 'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+# sk- needs something other than a letter or digit before it, or every
+# "task-..." and "disk-..." holds the request. \\[nrt] is the JSON escape of a
+# line break or tab, whose last character is a letter.
+if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[nrt])sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
   echo "(stingray: payload held — secret pattern in outgoing request)" >&2
   exit 0
 fi

@@ -60,7 +60,7 @@ The count is exact; the promise is a judgement. It was a set of regular expressi
 
 The nudge delivered on interception is a fixed paragraph written to stderr, not a dynamically generated critique. It offers three ways out: finish the work, launch a background poll, or state what decision is blocking progress.
 
-Shape 4 reads `language` from Claude Code's settings — the project's `.claude/settings.local.json`, then its `.claude/settings.json`, then your user `settings.json` under `CLAUDE_CONFIG_DIR` — and asks Jev whether the prose of the final message is written in it. Any target language works; common codes such as `zh-TW` are sent as a name, `繁體中文（台灣，zh-TW）`, which Jev reads far more reliably than the bare code. Its nudge asks for the same message again in that language, with code and identifiers left as they were.
+Shape 4 reads `language` from Claude Code's settings — `.claude/settings.local.json` in the project the session started in, then its `.claude/settings.json`, then your user `settings.json` under `CLAUDE_CONFIG_DIR` — and asks Jev whether the prose of the final message is written in it. Any target language works; common codes such as `zh-TW` are sent as a name, `繁體中文（台灣，zh-TW）`, which Jev reads far more reliably than the bare code. Its nudge asks for the same message again in that language, with code and identifiers left as they were.
 
 A message is asked about only when it has prose to judge — at least 12 units once code, inline code, URLs, block quotes and paths are removed, a unit being one Han, kana or Hangul character or one word in any other script. Without that floor, a line of test results was judged "not Chinese", which is true and useless.
 
@@ -283,7 +283,7 @@ Precedence and execution rules:
 
 The smallest configuration is `STINGRAY_SHAPE3=1` alone: one question per turn, about whether the reply promised a watch. When something is running in the background, a second one (`watch_mismatch`) rides in the same request, carrying the tool list and background statuses as well, and is logged even while `STINGRAY_SHAPE3_JUDGE` is off.
 
-Additional configuration options: `STINGRAY_TAU` (0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), `STINGRAY_TRANSCRIPT_TAIL_BYTES` (128 MiB: how much of the transcript's end is searched for the start of this turn; when the turn began earlier, or holds more than 32 MiB, its tool list is sent as unavailable), and `STINGRAY_JEV_MODEL` (`jev-1.16.0`, pinned to prevent unannounced classifier changes).
+Additional configuration options: `STINGRAY_TAU` (0.5; above 0 and up to 1, anything else is read as 0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), `STINGRAY_TRANSCRIPT_TAIL_BYTES` (128 MiB: how much of the transcript's end is searched for the start of this turn; when the turn began earlier, or holds more than 32 MiB, its tool list is sent as unavailable), and `STINGRAY_JEV_MODEL` (`jev-1.16.0`, pinned to prevent unannounced classifier changes).
 
 ## What leaves your machine
 
@@ -306,7 +306,7 @@ Truncation occurs **after** redaction. Performing truncation first can split cod
 
 Before transmission, outbound bytes pass through two credential checks:
 1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`.
-2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Any match cancels the request and lets the turn proceed untouched.
+2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. A word that merely ends in `sk`, such as `task-…`, does not count. Any match cancels the request and lets the turn proceed untouched.
 
 ### Inspecting wire payloads
 
