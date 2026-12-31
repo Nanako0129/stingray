@@ -237,7 +237,7 @@ Always set `timeout`. Claude Code's default hook timeout is **600 seconds**; an 
 
 ### Requirements
 
-`bash`, `curl`, and `perl` ship with macOS and standard Linux distributions. **`jq` is not pre-installed on macOS**. Without `jq`, the hook exits 0 before evaluating any shape, printing `(stingray: unavailable — jq not found)`:
+`bash`, `curl`, and `perl` ship with macOS and standard Linux distributions. **`jq` is not pre-installed on macOS**. Without one of these the hook exits 0 before evaluating any shape and tells you once a day which one is missing:
 
 ```bash
 command -v jq || brew install jq      # macOS
@@ -257,7 +257,11 @@ Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2,
 1. Obtain a key at <https://typesafe.ai>.
 2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes. The hook hands the key to `curl` on stdin, so it never appears in the process list.
 
-**Without an API key, stingray does nothing.** It outputs `(stingray: unavailable — no key; Jev checks skipped)` once per session rather than failing silently.
+**Without an API key, stingray does nothing.** It says so once per session.
+
+The same goes for anything else that keeps a turn from being judged: a rejected key, an HTTP error, a timeout, an answer that cannot be read, a message held back because it looks like it holds a secret, or a state directory that cannot be written. Claude Code shows the message in the session, once per session and cause. `decisions.jsonl` gets an `unavailable` record with a `reason` every time. Until 0.5.0 these went only to stderr, which Claude Code does not show for a hook that exits 0. Under Grok the message is not shown; the record is still written.
+
+To see these as a toast, and one when a turn is sent back, install the optional companion: `claude plugin install stingray-toast@stingray` (see [`plugin-toast`](plugin-toast/README.md)).
 
 ## Switches (off by default)
 

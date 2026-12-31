@@ -195,6 +195,11 @@ mutate "task-is-a-key" "30.1" '(^|[^A-Za-z0-9]|\\[nrt])sk-' 'sk-'
 mutate "key-after-newline" "30.2" '|\\[nrt])sk-' ')sk-'
 mutate "tau-unchecked" "31.1" '|| TAU=0.5' '|| :'
 mutate "background-on-one-line" "32.3" 'join("\n| ")' 'join(" | ")'
+mutate "told-on-stderr-only" "34.2" 'jq -cn --arg m "stingray: $2" '"'{systemMessage: "'$m}'"'" ':'
+mutate "told-every-turn" "34.4" '[ -e "$d/stingray-told-$1-$session" ] && return' ':'
+mutate "toast-file-ignored" "35.1" '[ -f "$STATE_DIR/toast-$session" ]' 'false'
+mutate "unusable-answer-silent" "36.2" '  *) unavailable malformed' '  *) : malformed'
+mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk; do' 'for c in jq; do'
 
 wait
 for n in "${names[@]}"; do

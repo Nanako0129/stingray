@@ -9,6 +9,11 @@
       "name": "stingray",
       "source": "./",
       "description": "Installs the Stop hook. Off until you set a switch: STINGRAY_SHAPE3=1 for the local check alone, STINGRAY_SHADOW=1 to record without blocking, STINGRAY=1 to block."
+    },
+    {
+      "name": "stingray-toast",
+      "source": "./plugin-toast",
+      "description": "Optional: shows a toast when stingray sends a turn back or could not judge one."
     }
   ]
 }
