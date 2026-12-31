@@ -644,6 +644,13 @@ check "30.3 a key right after a full-width colon → held" "$(mk "金鑰：sk-ab
 check "30.4 a key after a terminal color code → held" "$(mk "$(printf 'Key \033[31msk-abcdefghijklmnop1234')" '[]' sess-30d)" 0 "payload held" \
   STINGRAY=1 "${ZEROS[@]}"
 
+check "30.5 a key in colored grep output → held" "$(mk "$(printf 'key \033[01;31m\033[Ksk-abcdefghijklmnop1234')" '[]' sess-30e)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+check "30.6 a key after a percent escape → held" "$(mk "token%3Dsk-abcdefghijklmnop1234" '[]' sess-30f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "30.7 the other words → sent" \
+  "$(mk "Done: disk-usage-monitor-daemon, Risk-assessment-framework, desk-booking-service-api, ask-the-user-about-release.
+ask-again-about-the-release and mask-the-project-names too." '[]' sess-30g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
 # 31. A threshold awk cannot read as a number.
 check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
   STINGRAY=1 STINGRAY_TAU=0,5 "${JEV[@]}" "$(to "$UNDER_PORT")"
@@ -730,7 +737,7 @@ chmod 700 "$TMP/readonly"
 # 38. A missing tool. Only jq used to be checked; without perl the redacted text
 #     came out empty and every turn passed as "nothing left to judge".
 mkdir -p "$TMP/noperl"
-for c in bash jq curl awk cat date mkdir dirname find rm; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
+for c in bash jq curl awk cat date mkdir dirname find rm sed; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
 check "38 no perl → pass" "$(mk "$NEUTRAL" '[]' sess-38)" 0 "perl not found" \
   PATH="$TMP/noperl" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
 result "38.1 the user is told" said "perl is not installed"
@@ -803,6 +810,23 @@ check "45.5 SHAPE3 on, no background list → pass" "$(mk "$WATCH_PLAIN" '[]' se
 result "45.6 the user is told shape 3 does not run" said "list of background work is not available"
 result "45.7 the hook uses no here-string or here-document" \
   bash -c '! grep -vE "^[[:space:]]*#" "$1" | grep -q "<<"' _ "$HOOK"
+
+# 46. A long item does not push the others out of the background list.
+check "46 a 20 KB cron prompt and a pending handoff → sent" \
+  "$(ho_mk "$TMP/ho-pending.jsonl" sess-46 | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("字詞 " * 4000)}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "46.1 the handoff is still in the list" \
+  jq -e '.questions.no_action.instructions.background | contains("session: win-94") and contains("scheduled: 字詞") and (contains("\ufffd") | not) and utf8bytelength <= 6000' <(tail -n 1 "$TMP/captured-ZERO")
+
+# 47. A scan that did not run is not a clean scan.
+mkdir -p "$TMP/noscan"
+cat >"$TMP/noscan/perl" <<SHIM
+#!/bin/bash
+case "\$*" in *AKIA*) exit 1 ;; esac
+exec "$REAL_PERL" "\$@"
+SHIM
+chmod +x "$TMP/noscan/perl"; : >"$TMP/captured-ZERO"
+check "47 the secret scan fails → pass" "$(mk "$NEUTRAL" '[]' sess-47)" 0 "perl failed" PATH="$TMP/noscan:$PATH" STINGRAY=1 "${ZEROS[@]}"
+result "47.1 nothing was sent" [ ! -s "$TMP/captured-ZERO" ]
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

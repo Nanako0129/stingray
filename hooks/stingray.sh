@@ -216,7 +216,7 @@ jev_blocks=0
 # threshold was even logged as a pass. There is no session id to go by yet, so
 # the message is shown once a day. The marker is not in /tmp, where anyone could
 # have put a link by that name. See tell() below for why it is on stdout.
-for c in jq perl curl awk; do
+for c in jq perl curl awk sed; do
   command -v "$c" >/dev/null 2>&1 && continue
   echo "(stingray: unavailable — $c not found)" >&2
   told="$STATE_DIR/stingray-no-$c-$(date +%F)"
@@ -534,8 +534,8 @@ done
 # dropped a rule the README still promised.
 #
 # redact_text message keeps the end of the text, 2,400 bytes: about 800 CJK
-# characters. redact_text background puts the list on one line and keeps the first
-# 6,000. Both cut after redacting, since a cut could split a fence or a path.
+# characters. redact_text background puts the list on one line and shortens
+# its items to 6,000 in all. Both cut after redacting, since a cut could split a fence or a path.
 redact_text() {
   # Credential shapes first: an Authorization header or a token-looking field
   # must not survive into the request, and the outgoing scan covers only sk-,
@@ -571,8 +571,18 @@ redact_text() {
       $_ = "" if /\A(?:\s|\xC2[\x85\xA0]|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80)*\z/;
     } else {
       s/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//;
-      tr/\n/ /; tr/\x01//d;
-      $_ = substr($_, 0, 6000);
+      my @items = split /\n(?=\| )/;
+      tr/\n/ /, tr/\x01//d for @items;
+      my $size = length join " ", @items;
+      if ($size > 6000) {                     # each gives way, none is dropped
+        my $room = int(6000 / @items) - 1;
+        for (@items) {
+          next if length($_) <= $room;
+          $_ = substr($_, 0, $room > 0 ? $room : 0);
+          s/[\xC0-\xFF][\x80-\xBF]*\z//;       # a character the cut may have split
+        }
+      }
+      $_ = join " ", @items;
     }
     print;
   ' -- -n="$names" -kind="$1"
@@ -723,15 +733,26 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # also carries tool names taken from the transcript, background statuses and the
 # question text; scanning only the redacted message left those uncovered while
 # the README claimed the outgoing bytes were scanned.
-# sk- needs something other than a letter or digit before it, or every
-# "task-..." and "disk-..." holds the request. A JSON escape before it counts as
-# well, although it ends in a letter or digit: \n, and under Codex, whose jq
-# writes every non-ASCII character that way, \uff1a for a full-width colon. So does
-# a terminal color code, which ends in m.
-if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+# sk- counts wherever it stands, except as the end of task, disk, risk, desk,
+# mask, flask or ask, which held every turn that named a "task-..." branch. The
+# exceptions are listed, not what may come before a key: in JSON that can be the
+# last letter of an escape (\n, \uff1a), of a color code or of %3D, and each such
+# case missed is a key sent. An escape right before sk- is therefore never read as
+# one of the words.
+#
+# perl answers 10 for a secret and 11 for none. Anything else means that nothing
+# was scanned, and then nothing is sent.
+printf '%s' "$body" | perl -0777 -ne '
+  exit(/(?:\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|(?<![Tt]a)(?<![Dd]i)(?<![Rr]i)(?<![Dd]e)(?<![Mm]a)(?<!la)(?<![^A-Za-z][Aa])(?<!\\[nrt][Aa]))sk-[A-Za-z0-9_-]{16,}
+    |gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----/x ? 10 : 11)' 2>/dev/null
+case $? in
+  11) ;;
+  10)
   unavailable secret "payload held — secret pattern in outgoing request" \
     "a turn was not judged, because the text to send looks like it holds a secret."
-fi
+    ;;
+  *) unavailable perl "unavailable — perl failed" "perl failed while looking for secrets, so nothing was sent and no turn is being judged." ;;
+esac
 
 # The question set is part of the classifier's contract, so its hash is logged
 # with every decision: changing one line of criteria moves the whole score
