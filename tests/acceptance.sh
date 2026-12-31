@@ -871,6 +871,9 @@ check "52.1 a key after \\x9a → held" "$(mk 'It printed b"\xef\xbc\x9ask-abcde
 check "52.2 a key after \\xca → held" "$(mk 'It printed b"\xcask-abcdefghijklmnop1234"' '[]' sess-52b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "52.3 a key after %253A → held" "$(mk 'token%253Ask-abcdefghijklmnop1234' '[]' sess-52c)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "52.4 a key after cursor up → held" "$(mk "$(printf 'x \033[Ask-abcdefghijklmnop1234')" '[]' sess-52d)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.6 a key after ^A → held" "$(mk 'x ^Ask-abcdefghijklmnop1234' '[]' sess-52f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.7 the words after a written-out escape or color, and Ask- in a link → sent" \
+  "$(mk 'say \nask-me-anything-page-two, \033[32mdisk-usage-monitor-daemon, [32mtask-queue-refactor-two and [Ask-me-anything-page-two](x)' '[]' sess-52g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "52.5 the words at a line start, in color, in a link and a path → sent" \
   "$(mk "$(printf 'Merged:\ntask-queue-refactor-phase-two\nask-me-anything-page-two\n\033[32mdisk-usage-monitor-daemon\033[0m\n[subtask-runner-integration-tests] and src\\task-queue-refactor-two')" '[]' sess-52e)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 
@@ -886,11 +889,22 @@ result "53.5 nothing of it was sent" jq -e --arg k "$K" 'tostring | contains($k)
 check "53.6 a control character before a key → held" "$(mk "$(printf 'a\001sk-abcdefghijklmnop1234')" '[]' sess-53f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "53.7 the same in a scheduled prompt → held" \
   "$(mk "$NEUTRAL" '[]' sess-53g | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:"a\u0001sk-abcdefghijklmnop1234"}]')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.8 a private key after a field name → held" \
+  "$(mk "$(printf 'secret: -----BEGIN PRIVATE KEY-----\nMIIEv%s' "$K")" '[]' sess-53h)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.9 a private key's header only mentioned → sent" \
+  "$(mk 'The scan now looks for `-----BEGIN PRIVATE KEY-----` headers first, and all tests pass.' '[]' sess-53i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "53.10 a PGP private key → held" \
+  "$(mk "$(printf -- '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOY%s' "$K")" '[]' sess-53j)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.11 a project with a Chinese name → sent" "$(mk '善解專案的測試都過了，可以送審。' '[]' sess-53k | jq -c '.cwd="/tmp/善解"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.12 its name is masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project>專案")' "$(last_sent)"
 
 # 54. One item's text does not take another item with it.
 check "54.1 an unclosed fence in two tasks → sent" \
   "$(mk "$NEUTRAL" "$(jq -cn '[("run ```make all","poll shard 1","then ```make test") | {id:.,type:"shell",status:"running",description:.}]')" sess-54a)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "54.2 the task between them is there" jq -e '.questions.no_action.instructions.background | contains("running: poll shard 1")' "$(last_sent)"
+check "54.5 a task that ends in Authorization: → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[("check the Authorization:","poll shard 1") | {id:.,type:"shell",status:"running",description:.}]')" sess-54c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.6 the next task is whole" jq -e '.questions.no_action.instructions.background | endswith("| running: poll shard 1")' "$(last_sent)"
 ho_send toolu_H9 "fix tests/acceptance.sh" "$HO_CROSS" >"$TMP/ho-path.jsonl"
 check "54.3 a handoff to a session named after a file → sent" "$(ho_mk "$TMP/ho-path.jsonl" sess-54b)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "54.4 it is in the list, its name withheld" \

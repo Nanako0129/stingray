@@ -336,7 +336,7 @@ describe('conservative redaction and UTF-8 limit', () => {
 
   it('does not take ordinary identifiers for keys', () => {
     for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
-      '\u001b[32mdisk-usage-monitor-daemon', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
+      '\u001b[32mdisk-usage-monitor-daemon', '\u001b[2Ktask-queue-refactor-phase-two', '[Ask-me-anything-page-two](x)', '\\nask-me-anything-page-two', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
       assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
     }
   });
