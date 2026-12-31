@@ -583,28 +583,25 @@ redact_text() {
     # for the value, and what the block held was sent. \x03 stands where one was, so
     # that those rules do not take the sentence after it either.
     tr/\x03\x04/  /;
-    # Line by line first, item by item: a ~~~ block, one with a longer fence that
-    # holds a ``` one, and a fence that is only text inside another. A fence may
-    # open at the end of a line of text. Any other ``` on a line could be either end
-    # of a block, and then the item is left to the pairs below, as is what follows a
-    # fence that is never closed. Four or more tildes right under a line of text are
-    # how a compiler points at an error, not a fence.
+    # Line by line first, item by item: a longer fence may hold a ``` one, and a
+    # fence may open at the end of a line of text. Any other ``` on a line could be
+    # either end of a block, and then the item is left to the pairs below, as is what
+    # follows a fence that is never closed. ~~~ blocks are not read: compilers point
+    # at errors with such lines, and the text between two of them was lost.
     $_ = join "", map {
-      my ($t, $out, $rest, $c, $len, $text) = ($_, "", "", "", 0, 0);
+      my ($t, $out, $rest, $len) = ($_, "", "", 0);
       for my $line (split /^/m, $t) {
         if ($len) {
           $rest .= $line;
-          if ($line =~ /^ {0,3}(\Q$c\E+)\s*\z/ && length $1 >= $len) {
+          if ($line =~ /^ {0,3}(`+)\s*\z/ && length $1 >= $len) {
             $len = 0; $out .= " \x03 " . ($line =~ /\n/ ? "\n" : "");
-          } elsif ($c eq "`" && $len == 3 && $line =~ /```/) { $out = undef; last }
-        } elsif ($text && $line =~ /^ {0,3}~{4,}\s*\z/) { $out .= $line; $text = 0 }
-        elsif ($line =~ /^(\x01? {0,3})(~{3,}).*\s*\z/ || $line =~ /^([^`]*)(`{3,})[^`\s]*\s*\z/) {
+          } elsif ($len == 3 && $line =~ /```/) { $out = undef; last }
+        } elsif ($line =~ /^([^`]*)(`{3,})[^`\s]*\s*\z/) {
           my ($before, $f) = ($1, $2);
           $out .= $before if $before =~ /[^\x01 ]/;
-          $text = 0;
-          ($rest, $c, $len) = (substr($line, length $before), substr($f, 0, 1), length $f);
+          ($rest, $len) = (substr($line, length $before), length $f);
         } elsif ($line =~ /```/) { $out = undef; last }
-        else { $out .= $line; $text = $line =~ /\S/ }
+        else { $out .= $line }
       }
       defined $out ? $out . ($len ? $rest : "") : $t;
     } split /(?=\n\x02)/;
@@ -616,7 +613,7 @@ redact_text() {
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
-    s/^\s*>.*$/ /mg;                       # block quotes
+    s/^[\s\x03]*>.*$/ /mg;                 # block quotes
     s/(?<!`)`[\w-]{0,40}(?:authorization|token|secret|password|key)`(?=\s{0,60}[:=|])/\x04/gi;   # the place of a name, for the last step
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
@@ -657,7 +654,7 @@ redact_text() {
     # that a sentence stays.
     # Every run has a limit, or a repeated "bearer=" takes longer than the hook has.
     my $tok = qr/(?=[A-Za-z._~+\/=:-]{0,200}[0-9])(?=[0-9._~+\/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+\/=:-]{8,}/;
-    my $val = qr/(?=[!#-&(-{}~]{0,200}?[0-9])[!#-&(-{}~]{6,}/;   # ASCII but space, quotes and |
+    my $val = qr/(?=[!#-&(-{}~]{0,200}?[0-9])(?=[!#-@\[-`{}~]{0,200}[A-Za-z])[!#-&(-{}~]{8,}/;   # ASCII but space, quotes and |
     my $gap = qr/[ \t"\x27*_:=|,`{}()\[\]\\<]{1,80}+/;
     my $far = qr/[\s"\x27*_:=|,`{}()\[\]\\<]{1,80}+(?:\x03[\s"\x27`]{1,24}+){0,3}(?:(?<=[\n ])(?:[-+]|\d{1,2}\.)[ \t]{1,3})?/;
     my $end = qr/(?=[ \t\r"\x27`,;.)}\]>]{0,24}(?:\n|\z))/;
@@ -665,9 +662,10 @@ redact_text() {
     my $who = qr/\b(?:bearer|basic|digest|negotiate|apikey|hawk)\b/i;
     my $auth = qr/(?<![A-Za-z0-9])authorization$sep/i;
     my $name = qr/(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?$sep|\x04\s{0,60}[:=|]/i;
-    my $pair = qr/[ \t,]{0,9}(?:\r?\n[ \t]{1,40}|\r?\n(?=[\w-]{1,40}="))?[\w-]{1,40}=(?:"[^"\n\x02\x03]*"|[^\s,"\x02\x03]+)/;
-    s/($auth[^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)[ \t]{1,9}[\w-]{1,40}=[^\n\x02\x03]+/$1 <redacted>/gi;
-    s/(<redacted>)(?=[^\x02\x03]{0,400}?\b(?:nonce|response|signature|cnonce|mac|oauth_\w+)=)(?:[^"=\n\x02\x03]{0,60}")?$pair+/$1/gi;
+    my $pair = qr/[ \t,]{0,9}(?:\r?\n[ \t]{1,40}|\r?\n(?=[\w-]{1,40}="))?[\w-]{1,40}=(?:\\?"[^"\n\x02\x03]*"|[^\s,"\x02\x03]+)/;
+    my $real = qr/(?=[^\x02\x03]{0,400}?\b(?:nonce|response|signature|cnonce|mac|oauth_\w+)=)/i;   # what only a credential has
+    s/($auth[^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)$real$pair+/$1 <redacted>/gi;
+    s/(<redacted>)$real(?:[^"=\n\x02\x03]{0,60}")?$pair+/$1/gi;
     s/((?:<redacted>|$who|$auth)(?:$gap(?:token|key|oauth|$who)\b)?)(?:($gap)$tok|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     s/($name)(?:($gap?)$val|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     tr/\x03\x04/  /;

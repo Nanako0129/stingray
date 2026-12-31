@@ -982,9 +982,6 @@ cred 'password:
 x
 ```
 %T%'
-cred '~~~
-curl %T%
-~~~'
 cred '````md
 ```sh
 deploy %T%
@@ -1032,19 +1029,16 @@ secretcode one
 ```
 ````md
 ```sh
-x
+secretcode x
 ```
 secretcode two
 ````
-~~~
-secretcode three
-~~~
 Now I will push the fix.' 'Now I will push the fix.'
 result "57.14 and all are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
 kept '15 a sentence after Authorization: OAuth' '- **Authorization**: OAuth flow works. I will push the fix next.' 'I will push the fix next.'
 kept '16 text between two compiler underlines' 'Error:
   foo(bar)
-~~~~~~
+~~~
 TS1. I fixed it.
 
 Second:
@@ -1053,14 +1047,17 @@ Second:
 Now I will push.' 'TS1. I fixed it.'
 kept '19 a span in double backticks' 'Set ``a `token`: secretcode four`` now. All tests pass.' 'All tests pass.'
 result "57.20 what it holds is not sent" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '21 a sentence after a parameter' '**Authorization**: OAuth scope=read is sent now. Next I will push the fix.' 'Next I will push the fix.'
+kept '22 counts and dates after Tokens:' '- **Tokens**: 45,231 used, until 2027-01-15.
+| Password | SHA-256 | PBKDF2 |' '45,231 used, until 2027-01-15.'
 kept '17 a name in backticks' 'The `acme_payments_secret`: rotated, tests pass.' 'rotated, tests pass.'
 result "57.18 the name is not sent" jq -e '.questions.no_action.instructions.final_text | contains("acme") | not' "$(last_sent)"
-kept '4 a block with CRLF' "$(printf '~~~\r\ncode\r\n~~~\r\nNow I will push the fix.')" 'Now I will push the fix.'
+kept '4 a block with CRLF' "$(printf '````\r\ncode\r\n```\r\n````\r\nNow I will push the fix.')" 'Now I will push the fix.'
 kept '5 the sentence after a header' 'It sends Authorization: Bearer abc
 
 release-2027 is out, tests pass.' 'release-2027 is out'
-check "57.8 a task whose description is a ~~~ block → sent" \
-  "$(mk "$NEUTRAL" "$(jq -cn --arg d "$(printf '~~~sh\ndeploy %s\n~~~' "$T")" '[{id:"t",type:"shell",status:"running",description:$d},{id:"u",type:"shell",status:"running",description:"poll shard 1"}]')" sess-57-8)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "57.8 a task whose description is a block → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn --arg d "$(printf '````sh\ndeploy %s\n```\n````' "$T")" '[{id:"t",type:"shell",status:"running",description:$d},{id:"u",type:"shell",status:"running",description:"poll shard 1"}]')" sess-57-8)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "57.9 the block is gone, the other task is there" jq -e --arg t "$T" \
   '.questions.no_action.instructions.background | (contains($t) | not) and contains("(description withheld)") and contains("poll shard 1")' "$(last_sent)"
 # One token a word, not in a loop: 4,000 of them took over 12 s, more than the hook has.

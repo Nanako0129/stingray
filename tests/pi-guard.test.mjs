@@ -360,6 +360,8 @@ describe('conservative redaction and UTF-8 limit', () => {
       '**Token:** 已改成每3小時換一次，接下來我會推送修正，並等待 CI 完成。',
       '`token`: 已改成每3小時換一次，接下來我會推送修正，並等待 CI 完成。',
       'Authorization: OAuth 流程改好了，接下來我會推送修正，並等待 CI 完成。',
+      '- **Authorization:** OAuth grant_type=client_credentials 可以用了，接下來我會推送修正，並等待 CI 完成。',
+      'Password: basic base64-encoded 的值又能用了。\n接下來我會推送修正，並等待 CI 完成。',
     ]) {
       assert.match(JSON.stringify(makeSampleBody({ text })), /可以送審了|接下來我會推送修正/);
     }

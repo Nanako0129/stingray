@@ -109,12 +109,20 @@ const SUSPICIOUS_ASSIGNMENT_RE =
 // match is removed, once code blocks are gone, since the token may be a name: it
 // has a digit and a letter of its own and is ASCII, so that prose stays, also
 // Chinese prose with a number in it. Every run is bounded, as this blocks Pi's loop.
+const TOKEN = String.raw`(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}`;
+const VALUE = '(?=[!#-&(-{}~]{0,200}?\\d)(?=[!#-@[-`{}~]{0,200}[A-Za-z])[!#-&(-{}~]{8,}';
+const LABEL_END = String.raw`["'*_\\\s)\]]{0,60}[:=|]`;
+const NEAR = '[ \\t"\'*_:=|,`{}()[\\]\\\\<]';
+// On another line the token has to stand alone there, after a list mark at most.
+const alone = `[\\s"'*_:=|,\`{}()[\\]\\\\<]{1,80}(?:(?<=[\\n ])(?:[-+]|\\d{1,2}\\.)[ \\t]{1,3})?${TOKEN}(?=[ \\t"'\`,;.)}\\]>]{0,24}(?:\\n|$))`;
+const PARAM = String.raw`[ \t,]{0,9}(?:\n[ \t]{1,40}|\n(?=[\w-]{1,40}="))?[\w-]{1,40}=(?:\\?"[^"\n]*"|[^\s,"]+)`;
+const AUTHORIZATION = `(?<![A-Za-z0-9])authorization${LABEL_END}`;
+const FIELD = String.raw`(?:(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?${LABEL_END}|\x04\s{0,60}[:=|])`;
 const LEFTOVER_CREDENTIALS = Object.freeze([
-  /(?<![A-Za-z0-9])authorization["'*_\\\s)\]]{0,60}[:=|][^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\s{1,40}[\w-]{1,40}=[^\n]*(?:(?:(?<=,)\n|\n[ \t]{1,40})[\w-]{1,40}=[^\n]*)*/gi,
-  /(?<![A-Za-z0-9])authorization["'*_\\\s)\]]{0,60}[:=|][\s"'*_:=|,`{}()[\]\\<]{0,80}(?:(?:bearer|basic|token|apikey|key|negotiate|oauth)[\s"'*_:=|,`{}()[\]\\<]{1,9})?(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}/gi,
-  /\b(?:bearer|basic)[\s"'*_:=|,`{}()[\]\\<]{1,80}(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}/gi,
-  /(?:(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?["'*_\\\s)\]]{0,60}[:=|]|\x04\s{0,60}[:=|])[\s"'*_:=|,`{}()[\]\\<]{0,80}(?:(?<=[\n ])(?:[-+]|\d{1,2}\.)[ \t]{1,3})?(?=[!#-&(-{}~]{0,200}?\d)[!#-&(-{}~]{6,}/gi,
-]);
+  String.raw`${AUTHORIZATION}[^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b(?=[^]{0,400}?\b(?:nonce|response|signature|cnonce|mac|oauth_\w+)=)(?:${PARAM})+`,
+  `(?:${AUTHORIZATION}|\\b(?:bearer|basic)\\b)(?:${NEAR}{0,80}(?:bearer|basic|token|apikey|key|negotiate|oauth)\\b)?(?:${NEAR}{1,80}${TOKEN}|${alone})`,
+  `${FIELD}(?:${NEAR}{0,80}${VALUE}|${alone})`,
+].map((source) => new RegExp(source, 'gi')));
 
 const URL_RE =
   /\b(?:https?|ftp|ftps|sftp|ssh|git|ws|wss|file|s3|gs|az|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb|ldap|ldaps):\/\/[\x21-\x7e]+|\bwww\.[\x21-\x7e]+/gi;
@@ -460,7 +468,8 @@ function redactText(rawText, cwd) {
   }
   s = keptLines.join('\n');
   for (const pattern of LEFTOVER_CREDENTIALS) {
-    s = s.replace(pattern, '<redacted>');
+    // Short, as the last check of the request takes six characters after "token:" for a value.
+    s = s.replace(pattern, '<…>');
   }
   s = s.replace(/\x04/g, ' ');
 

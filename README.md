@@ -310,7 +310,7 @@ A background list over 6,000 bytes has its items shortened to fit. Truncation oc
 
 Before transmission, outbound bytes pass through two credential checks:
 1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`. A last step removes what those leave behind: a word with a digit and a letter in it after `Authorization`, `Bearer`, `token` or a similar word, also in bold, in JSON, in a table or alone on the next line. A token of letters only can be missed there.
-2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Common words that end in `sk`, such as `task-…` and `disk-…`, do not count. The text is scanned before it is cut as well. Not caught: a key written straight after one of those words (`tasksk-…`), one broken over two lines, a private key whose `BEGIN` line stands alone in a code block, and what a code block that is never closed holds, other than a credential of the forms above. Any match cancels the request and lets the turn proceed untouched.
+2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Common words that end in `sk`, such as `task-…` and `disk-…`, do not count. The text is scanned before it is cut as well. Not caught: a key written straight after one of those words (`tasksk-…`), one broken over two lines, a private key whose `BEGIN` line stands alone in a code block, and what a `~~~` block or a code block that is never closed holds, other than a credential of the forms above. Any match cancels the request and lets the turn proceed untouched.
 
 ### Inspecting wire payloads
 
