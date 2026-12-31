@@ -168,6 +168,66 @@ check "8.4 a quoted answer tag does not end a handoff → pass" "$(ho_mk "$TMP/h
 check "8.5 unreadable handoff scan → shape 3 unknown, pass" "$(ho_mk "$TMP/ho-broken.jsonl" sess-h5)" 0 "-" \
   STINGRAY=1 STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
 
+# 8.6. The same unreadable last record after a handoff that WAS answered. With
+#     nothing else pending, only the parse failure keeps the count unknown;
+#     dropping the bad line instead read the count as zero and blocked.
+{ ho_send toolu_H1 win-94 "$HO_CROSS"; ho_reply win-94; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"SendMessage"'; } >"$TMP/ho-broken2.jsonl"
+check "8.6 answered handoff, then an unreadable record → unknown, pass" "$(ho_mk "$TMP/ho-broken2.jsonl" sess-h6)" 0 "-" \
+  STINGRAY=1 STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+
+# 8.7. A pending handoff counts however far back it was sent. The tool list is
+#     read from the transcript's tail; when the handoff scan was too, one sent
+#     before the tail read as "nothing running" and the turn was blocked.
+{ ho_send toolu_H1 win-94 "$HO_CROSS"
+  for i in $(seq 1 40); do jq -cn --arg n "$i" --arg pad "$(printf 'y%.0s' $(seq 1 300))" '{type:"assistant",message:{content:[{type:"text",text:($n+$pad)}]}}'; done
+} >"$TMP/ho-old.jsonl"
+check "8.7 pending handoff older than the tail → still counted, pass" "$(ho_mk "$TMP/ho-old.jsonl" sess-h7)" 0 "-" \
+  STINGRAY=1 STINGRAY_SHAPE3=1 STINGRAY_TRANSCRIPT_TAIL_BYTES=3000 "${CLAIMS[@]}"
+
+# 8.8. A handoff scan that runs out of time leaves the count unknown. A perl
+#     placed first on PATH holds the scan, and only the scan, for 8 seconds. The
+#     handoff was answered, so a scan allowed to finish counts zero and blocks.
+REAL_PERL=$(command -v perl); REAL_CURL=$(command -v curl)
+mkdir -p "$TMP/slow"
+cat >"$TMP/slow/perl" <<SHIM
+#!/bin/bash
+case "\$*" in *"another Claude session"*) exec "$REAL_PERL" -ne "\$2; BEGIN { sleep 8 }" "\$3" ;; esac
+exec "$REAL_PERL" "\$@"
+SHIM
+cat >"$TMP/slow/curl" <<SHIM
+#!/bin/bash
+prev=; for a in "\$@"; do [ "\$prev" = --max-time ] && echo "\$a" >"$TMP/curl-max"; prev=\$a; done
+exec "$REAL_CURL" "\$@"
+SHIM
+chmod +x "$TMP/slow/perl" "$TMP/slow/curl"
+check "8.8 handoff scan out of time → shape 3 unknown, pass" "$(ho_mk "$TMP/ho-answered.jsonl" sess-h8)" 0 "-" \
+  PATH="$TMP/slow:$PATH" STINGRAY=1 STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+# The 3 seconds come off the request's own 6, or the two pass the hook's 10.
+if [ "$(cat "$TMP/curl-max" 2>/dev/null || echo 99)" -lt 6 ]; then
+  pass=$((pass+1)); printf '  ok    8.9 request limit shortened after a slow scan (%ss)\n' "$(cat "$TMP/curl-max")"
+else
+  fail=$((fail+1)); printf '  FAIL  8.9 request limit not shortened after a slow scan\n'
+fi
+if jq -e 'select(.session=="sess-h8" and .shape=="watch_unjudged")' "$TMP/state/decisions.jsonl" >/dev/null 2>&1; then
+  pass=$((pass+1)); printf '  ok    8.10 the skipped shape 3 is recorded\n'
+else
+  fail=$((fail+1)); printf '  FAIL  8.10 shape 3 skipped with no record\n'
+fi
+
+# 8.11/8.12. Two more scans that cannot give a count: a transcript that cannot be
+#     read, and one with more matching text than the scan hands to jq. In both
+#     nothing is pending as far as the hook could tell, so "zero" would block.
+cp "$TMP/ho-pending.jsonl" "$TMP/ho-unread.jsonl"; chmod 000 "$TMP/ho-unread.jsonl"
+check "8.11 unreadable transcript → shape 3 unknown, pass" "$(ho_mk "$TMP/ho-unread.jsonl" sess-h12)" 0 "-" \
+  STINGRAY=1 STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+chmod 600 "$TMP/ho-unread.jsonl"
+{ cat "$TMP/ho-answered.jsonl"
+  perl -e 'print "{\"type\":\"assistant\",\"note\":\"another Claude session ", "x" x 34000000, "\"}\n"'
+} >"$TMP/ho-huge.jsonl"
+check "8.12 too much matching text → shape 3 unknown, pass" "$(ho_mk "$TMP/ho-huge.jsonl" sess-h13)" 0 "-" \
+  STINGRAY=1 STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+rm -f "$TMP/ho-huge.jsonl"
+
 # 10. No monitoring claim at all: shape 3 is silent.
 check "10 no watch declaration → pass" "$(mk "$NEUTRAL" '[]' sess-10)" 0 "-" \
   STINGRAY=1 STINGRAY_SHAPE3=1 "${ZEROS[@]}"
@@ -417,7 +477,6 @@ fi
 #     runs on, so the case checks what causes it: a curl placed first on PATH
 #     records its arguments, then runs the real one. The body must be absent
 #     from them and must still reach the stub with the message intact.
-REAL_CURL=$(command -v curl)
 mkdir -p "$TMP/shim"
 cat >"$TMP/shim/curl" <<SHIM
 #!/bin/bash

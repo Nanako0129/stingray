@@ -31,12 +31,18 @@ set -u
 MODEL="${STINGRAY_JEV_MODEL:-jev-1.16.0}"
 ENDPOINT="${STINGRAY_ENDPOINT:-https://api.typesafe.ai/v1/systemone}"
 TIMEOUT="${STINGRAY_TIMEOUT:-6}"
+SECONDS=0   # time spent so far; the request is given less when it starts late
 TAU="${STINGRAY_TAU:-0.5}"
 MAX_BLOCKS="${STINGRAY_MAX_BLOCKS:-3}"
 # User input. A non-integer would make the later -ge test error out, and since
 # that test is an if condition the hook would continue with no ceiling at all.
 case "$MAX_BLOCKS" in ''|*[!0-9]*) MAX_BLOCKS=3 ;; esac
 [ "$MAX_BLOCKS" -ge 1 ] 2>/dev/null || MAX_BLOCKS=3
+# How much of the transcript's end is searched for the start of this turn, in
+# bytes: see the tool-list section below. Not a number, 0, or over 999 GB (which
+# could overflow) takes the default.
+TAIL_BYTES="${STINGRAY_TRANSCRIPT_TAIL_BYTES:-134217728}"
+case "$TAIL_BYTES" in ''|0*|*[!0-9]*|?????????????*) TAIL_BYTES=134217728 ;; esac
 STATE_DIR="${STINGRAY_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/stingray}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 QUESTIONS="${STINGRAY_QUESTIONS:-$HERE/../questions.json}"
@@ -339,12 +345,28 @@ if [ "$shape3_on" = "1" ] && \
   elif [ "$running" -ge 0 ] && [ -f "$transcript_file" ]; then
     # A scan that fails leaves the count unknown, not zero: an unreadable file or
     # a record jq cannot parse must not turn a pending handoff into a block.
-    if handoffs=$(set -o pipefail
-        perl -ne 'print if /"SendMessage"|another Claude session|cross-session-message/' "$transcript_file" 2>/dev/null \
+    # The whole file is scanned, not a tail: a handoff sent before the tail and
+    # still waiting would be missed, the count would read zero, and shape 3 would
+    # block a turn that had done what it said. What cost the time was not perl
+    # but jq, slurping system-prompt and tool-list snapshots that only name
+    # SendMessage; those two record types are skipped (issue #27). Measured
+    # 2026-12-31 at load 3: 1.2 s on a 902 MB transcript, 4.1 s on 2.6 GB.
+    # A scan still running after 3 seconds, or keeping more than 32 MiB for jq
+    # (108 MB took jq 1.1 s), gives up and leaves the count unknown. The handler
+    # exits instead of dying on the signal, which would make bash print
+    # "Alarm clock" on stderr. -r is tested because perl -n exits 0 on a file it
+    # cannot open, which would read as "no handoffs".
+    if handoffs=$(set -o pipefail; [ -r "$transcript_file" ] || exit 1
+        perl -ne 'BEGIN { $SIG{ALRM} = sub { exit 1 }; alarm 3 }
+          if (/"SendMessage"|another Claude session|cross-session-message/
+              && !/"type":"(?:prompt_snapshot|deferred_tools_delta)"/) {
+            exit 1 if ($kept += length) > 33554432; print }' "$transcript_file" 2>/dev/null \
         | jq -rs -f "$HERE/handoffs.jq" 2>/dev/null); then
       [ -n "$handoffs" ] && running=$((running + $(printf '%s\n' "$handoffs" | grep -c .)))
     else
-      handoffs=""; running=-1
+      # Recorded, because nothing else shows that shape 3 was skipped, and a
+      # transcript too long to scan stays too long for the rest of the session.
+      handoffs=""; running=-1; log watch_unjudged "" false
     fi
   fi
   if [ "$running" -ge 0 ]; then
@@ -467,11 +489,39 @@ lang_text=""
 # Tool names for this turn, taken from the transcript. When they cannot be read,
 # say so in the payload rather than inventing "no tools" — that value decides
 # shape 1. See turn-tools.jq for why promptId cannot filter assistant records.
+#
+# jq gets only this turn: perl prints from the first line that carries the
+# prompt id to the end, as suggested in issue #27. Slurping the whole file ran a
+# 1.68 GB transcript past the hook's 10-second timeout, so the hook was killed
+# before it judged anything. perl searches the last TAIL_BYTES (128 MiB, about
+# 0.15 s), not the file, so the cost stops growing with the session; of 37,174
+# real turns, 50 were longer than even 16 MiB (2026-12-31).
+# When the search starts inside the file, the first line found might be a later
+# record of a turn that began before it, and the calls in between would go
+# uncounted. So a record of another prompt has to come first; without one, or
+# with more than 32 MiB to parse, the list is unavailable. seek lands inside a
+# record, and that one line is dropped.
 tools="tool list for this turn unavailable"
 transcript=$(j '.transcript_path')
 prompt_id=$(j '.prompt_id')
 if [ -f "$transcript" ] && [ -f "$HERE/turn-tools.jq" ] && [ -n "$prompt_id" ]; then
-  t=$(jq -rs --arg pid "$prompt_id" -f "$HERE/turn-tools.jq" "$transcript" 2>/dev/null)
+  t=$(set -o pipefail
+      perl -e '
+        my ($file, $pid, $tail) = @ARGV;
+        open(my $fh, "<", $file) or exit 1;
+        my $cut = -s $fh > $tail;
+        if ($cut) { seek($fh, -$tail, 2); <$fh> }
+        my ($on, $other, $kept) = (0, 0, 0);
+        while (<$fh>) {
+          if (!$on) {
+            if (index($_, $pid) < 0) { $other ||= /"promptId":"/; next }
+            exit 1 if $cut && !$other;
+            $on = 1;
+          }
+          exit 1 if ($kept += length) > 33554432;
+          print;
+        }' "$transcript" "$prompt_id" "$TAIL_BYTES" 2>/dev/null \
+      | jq -rs --arg pid "$prompt_id" -f "$HERE/turn-tools.jq" 2>/dev/null) || t=""
   [ -n "$t" ] && tools="$t"
 fi
 
@@ -579,7 +629,13 @@ trap 'rm -f "$out"' EXIT
 # 950 the endpoint received Big5 and answered HTTP 400 to every request, English
 # replies included: questions.json is Traditional Chinese and is in each body
 # (issues #26 and #29). printf rather than <<<, which would append a newline.
-meta=$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$TIMEOUT" \
+#
+# hooks.json gives the whole hook 10 seconds. After a slow handoff scan the full
+# STINGRAY_TIMEOUT would run past that, and a killed hook reports nothing, so
+# whatever was spent beyond 2 seconds comes off the request's limit.
+curl_max=$TIMEOUT
+[ "$SECONDS" -gt 2 ] && curl_max=$(awk -v t="$TIMEOUT" -v s="$SECONDS" 'BEGIN { r = t + 2 - s; print (r < 1 ? 1 : r) }')
+meta=$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$curl_max" \
   -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   --data-binary @- "$ENDPOINT" 2>/dev/null) || {
     echo "(stingray: unavailable — network/timeout)" >&2; exit 0; }

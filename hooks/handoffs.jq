@@ -32,16 +32,20 @@ def reply_head:
     | select(.type == "assistant") | (.message.content // [])[]?
     | select(.type == "tool_use" and .name == "SendMessage")
     | {k: $k, id: .id, to: ((.input.to // "") | tostring)} ] as $sends
-| [ .[] | select(.type == "user") | (.message.content // [])[]?
-    | select(.type == "tool_result")
-    | select((.content | tostring) | contains("another Claude session"))
-    | .tool_use_id ] as $cross
-| [ range(0; length) as $k | ($all[$k] | reply_head) as $h
-    | ($h | capture("^(?:Another Claude session sent a message:\\s*)?<cross-session-message [^>]*from-name=\"(?<n>[^\"]*)\"") // null) as $m
-    | select($m != null) | {k: $k, from: $m.n} ] as $incoming
+# $cross and $answered are objects, so each send is one lookup. Comparing every
+# send with every reply took 12 s on 5,000 answered handoffs (2026-12-31).
+| ( reduce ( .[] | select(.type == "user") | (.message.content // [])[]?
+      | select(.type == "tool_result")
+      | select((.content | tostring) | contains("another Claude session")) )
+      as $r ({}; .[$r.tool_use_id | tostring] = true) ) as $cross
+# The position of each session's last answer.
+| ( reduce ( range(0; length) as $k | ($all[$k] | reply_head) as $h
+      | ($h | capture("^(?:Another Claude session sent a message:\\s*)?<cross-session-message [^>]*from-name=\"(?<n>[^\"]*)\"") // null) as $m
+      | select($m != null) | {k: $k, from: $m.n} )
+      as $i ({}; .[$i.from] = $i.k) ) as $answered
 | [ $sends[]
     | select(.to != "") | . as $snd
-    | select($cross | index($snd.id))
-    | select([ $incoming[] | select(.k > $snd.k and .from == $snd.to) ] | length == 0)
+    | select($cross[$snd.id | tostring])
+    | select(($answered[$snd.to] // -1) < $snd.k)
     | .to ]
 | unique | .[]
