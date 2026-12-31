@@ -3,7 +3,8 @@
 # exercise that adapter against the local Jev stand-in without a real key.
 set -euo pipefail
 
-unset STINGRAY STINGRAY_SHADOW STINGRAY_LANG
+for v in $(compgen -e | grep "^STINGRAY"); do unset "$v"; done
+export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for tool in jq python3; do
   command -v "$tool" >/dev/null 2>&1 || { echo "codex-hook: missing $tool" >&2; exit 1; }

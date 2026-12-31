@@ -58,7 +58,8 @@ start_stub() {
   python3 "$HERE/stub_server.py" "$1" "$TMP/port" "$TMP/captured-$1" &
   STUB_PID=$!
   for _ in $(seq 1 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
-  PORT=$(cat "$TMP/port")
+  PORT=$(cat "$TMP/port" 2>/dev/null)
+  [ -n "$PORT" ] || { echo "network: the $1 stub did not start" >&2; exit 2; }
 }
 
 # Drive the real hook with one synthetic Stop payload, capturing stderr.

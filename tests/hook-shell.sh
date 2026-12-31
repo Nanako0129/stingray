@@ -1,3 +1,6 @@
+# The stubs listen on 127.0.0.1, and curl sends even that through a proxy named
+# in the environment.
+export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
 # Sourced by the suites that drive the hook. Sets HOOK_SH to the interpreter
 # hooks.json runs the hook with, so the tests exercise what ships.
 #

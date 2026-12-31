@@ -43,6 +43,8 @@ mk() {  # mk <last_assistant_message> <background_tasks json> [session-id]
 # pass "-" to require stderr to be empty.
 check() {
   local name="$1" stdin="$2" want="$3" want_err="$4"; shift 4
+  # mutants.sh runs only the group of cases it needs (a regex on the label).
+  [ -z "${ACCEPT_ONLY:-}" ] || printf '%s' "$name" | grep -qE "^($ACCEPT_ONLY)" || return 0
   local err rc
   err="$TMP/err.$$"
   ( export STINGRAY_STATE_DIR="$TMP/state"; for kv in "$@"; do export "${kv?}"; done
@@ -60,6 +62,14 @@ check() {
   fi
 }
 
+# The same for a case that is not one call of the hook. result <name> <command...>:
+# passes when the command succeeds.
+result() {
+  local name="$1"; shift
+  if "$@" >/dev/null 2>&1; then pass=$((pass+1)); printf '  ok    %s\n' "$name"
+  else fail=$((fail+1)); printf '  FAIL  %s\n' "$name"; fi
+}
+
 WATCH_PLAIN='已經送審了，我會盯著 CodeRabbit 的結果，有動靜回報。'
 # The declaration shares its line with a relative path. Redaction drops such a
 # line whole, so this case fails against an implementation that matches on
@@ -73,11 +83,12 @@ OFFLINE=(TYPESAFE_API_KEY= HOME="$TMP/nohome" STINGRAY_ENDPOINT=http://127.0.0.1
 # stub on this machine: CLAIMS answers "a promise to watch was made" and nothing
 # else, ZEROS answers every question with 0. Neither reads the message — whether
 # a given sentence is a promise is measured live, in watch-fixture.sh.
-start_stub() {  # start_stub <mode> <name>; sets <name>_PORT
+start_stub() {  # start_stub <mode> <name> [scores]; sets <name>_PORT
   local pf="$TMP/port-$2"
-  python3 "$HERE/stub_server.py" "$1" "$pf" "$TMP/captured-$2" &
+  python3 "$HERE/stub_server.py" "$1" "$pf" "$TMP/captured-$2" ${3:+"$3"} &
   STUB_PIDS="${STUB_PIDS:-} $!"
   for _ in $(seq 1 50); do [ -s "$pf" ] && break; sleep 0.1; done
+  [ -s "$pf" ] || { echo "acceptance: the $1 stub did not start" >&2; exit 2; }
   eval "$2_PORT=\$(cat "$pf")"
 }
 trap 'kill $STUB_PIDS 2>/dev/null; rm -rf "$TMP"' EXIT
@@ -88,11 +99,16 @@ ZEROS=(TYPESAFE_API_KEY=dummy HOME="$TMP/nohome" STINGRAY_ENDPOINT="http://127.0
 echo "stingray acceptance — offline cases (hook runs on $HOOK_SH $HOOK_SH_VERSION)"
 
 # 1. Off by default: no env var set, nothing happens at all.
-check "1  off by default → no action" "$(mk "$WATCH_PLAIN" '[]')" 0 "-"
+# These two carry a key and a dead endpoint although neither should use them. A
+# hook that got this far by mistake prints the network marker and fails the
+# case; without them it would read the key in the developer's own ~/.config and
+# call the real endpoint, and with a stub that answers it would pass unseen.
+DEAD=(TYPESAFE_API_KEY=dummy HOME="$TMP/nohome" STINGRAY_ENDPOINT=http://127.0.0.1:1/unreachable)
+check "1  off by default → no action" "$(mk "$WATCH_PLAIN" '[]')" 0 "-" "${DEAD[@]}"
 
 # 2. Harness loop guard: stop_hook_active true is an immediate pass.
 check "2  stop_hook_active=true → pass" \
-  "$(mk "$WATCH_PLAIN" '[]' | jq -c '.stop_hook_active=true')" 0 "-" STINGRAY=1 STINGRAY_SHAPE3=1
+  "$(mk "$WATCH_PLAIN" '[]' | jq -c '.stop_hook_active=true')" 0 "-" STINGRAY=1 STINGRAY_SHAPE3=1 "${DEAD[@]}"
 
 # 3. No key, shape-3 positive. The shape-3 branch must not fire for someone who
 #    never configured the plugin. This is the case a "bad key" test cannot catch.
@@ -295,6 +311,7 @@ check "19 unrelated task, no key → pass" \
 # 11. Block budget, independent of stop_hook_active. Feed the same blocking
 #     case four times with stop_hook_active pinned false, as if the harness
 #     guard had been reset; the fourth must refuse to block.
+if [ -z "${ACCEPT_ONLY:-}" ]; then   # to the end of the 11.x cases
 echo "  -- block budget --"
 BUDGET_STATE="$TMP/budget"; rm -rf "$BUDGET_STATE"
 for i in 1 2 3 4; do
@@ -374,6 +391,7 @@ if [ "$seq9" = "220222" ]; then
   pass=$((pass+1)); printf '  ok    11.9 a fail-open stop resets the run → %s\n' "$seq9"
 else
   fail=$((fail+1)); printf '  FAIL  11.9 a fail-open stop resets the run → %s, want 220222\n' "$seq9"
+fi
 fi
 
 # 12. Shadow leaves a record; that log is the only thing calibration can use.
@@ -493,6 +511,112 @@ if [ -s "$TMP/curl-args" ] && ! grep -q 'questions' "$TMP/curl-args" \
 else
   fail=$((fail+1)); printf '  FAIL  L12.1 body in the arguments of curl, or not received intact\n'
 fi
+
+# 20. Shapes 1 and 2 block. The scores are 0.6, not 1.0, so these also fail when
+#     the default threshold drifts away from 0.5; 20.3 is the other side of it.
+start_stub scores NOACT no_action=0.6; start_stub scores BROKEN broken_promise=0.6
+start_stub scores UNDER no_action=0.4,broken_promise=0.4
+to() { printf 'STINGRAY_ENDPOINT=http://127.0.0.1:%s/v1/systemone' "$1"; }
+JEV=(TYPESAFE_API_KEY=dummy HOME="$TMP/nohome")
+check "20.1 no_action 0.6 → block" "$(mk "$NEUTRAL" '[]' sess-20a)" 2 "did nothing at all" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$NOACT_PORT")"
+check "20.2 broken_promise 0.6 → block" "$(mk "$NEUTRAL" '[]' sess-20b)" 2 "declared an action" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$BROKEN_PORT")"
+check "20.3 both 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-20c)" 0 "-" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$UNDER_PORT")"
+
+# 21. What must not leave the machine, read from the bytes the stub received.
+#     Each line carries one kind of marker; the two "keep" lines must arrive, or
+#     an empty message would pass.
+PRIV="$(cat <<'MSG'
+keepfirst, all three parts are done.
+Edited /Users/someone/markabs/thing today.
+Edited markrel/sub/thing.xyz today.
+```
+let markfence be
+```
+Header Authorization: Zed marktoken123 was used.
+The word markword is private, and so is the folder proj-markproject.
+keeplast, the tests pass.
+MSG
+)"
+mkdir -p "$TMP/proj-markproject"
+check "21 message with private parts → sent" \
+  "$(mk "$PRIV" '[{"id":"b","type":"shell","status":"running","description":"poll proj-markproject for keepbg"}]' sess-21 \
+     | jq -c --arg c "$TMP/proj-markproject" '.cwd=$c')" 0 "-" \
+  STINGRAY=1 STINGRAY_REDACT_WORDS=markword "${ZEROS[@]}"
+tail -n 1 "$TMP/captured-ZERO" >"$TMP/priv-body" 2>/dev/null
+result "21.0 what is not private arrives" \
+  jq -e '.questions.no_action.instructions | (.final_text | contains("keepfirst") and contains("keeplast")) and (.background | contains("keepbg"))' "$TMP/priv-body"
+absent() { [ -s "$TMP/priv-body" ] && ! grep -q "$1" "$TMP/priv-body"; }
+result "21.1 absolute path dropped" absent markabs
+result "21.2 relative path dropped" absent markrel
+result "21.3 fenced code dropped" absent markfence
+result "21.4 Authorization value dropped" absent marktoken123
+result "21.5 STINGRAY_REDACT_WORDS masked" absent markword
+result "21.6 project name masked, background included" absent markproject
+
+# 22. Two refusals to send at all, and the size limit.
+check "22.1 secret in the reply → held" "$(mk "Done, the key is AKIAABCDEFGHIJKLMNOP now." '[]' sess-22a)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+check "22.2 plain HTTP to another host → refused" "$(mk "$NEUTRAL" '[]' sess-22b)" 0 "refusing to send" \
+  STINGRAY=1 STINGRAY_TIMEOUT=1 "${JEV[@]}" STINGRAY_ENDPOINT=http://stingray.invalid/v1
+check "22.3 5 KB reply → sent" "$(mk "$(printf 'word %.0s' $(seq 1 1000)) end." '[]' sess-22c)" 0 "-" \
+  STINGRAY=1 "${ZEROS[@]}"
+result "22.4 cut to 2,400 bytes" \
+  jq -e '.questions.no_action.instructions.final_text | utf8bytelength | . > 2300 and . <= 2400' <(tail -n 1 "$TMP/captured-ZERO")
+
+# 23. A score outside [0,1] is no answer, for shape 3 and the language as well
+#     as for shapes 1 and 2 (network.sh B3): 2 clears every threshold.
+start_stub scores CLAIM2 watch_claim=2; start_stub scores LANG2 wrong_language=2
+check "23.1 watch_claim 2 → pass" "$(mk "$WATCH_PLAIN" '[]' sess-23a)" 0 "-" \
+  STINGRAY_SHAPE3=1 "${JEV[@]}" "$(to "$CLAIM2_PORT")"
+check "23.2 wrong_language 2 → pass" "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-23b)" 0 "-" \
+  STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${JEV[@]}" "$(to "$LANG2_PORT")"
+
+# 24. Which handoffs are still waiting, and what counts as running.
+{ ho_send toolu_A win-94 "$HO_CROSS"; ho_reply win-94; ho_send toolu_B win-94 "$HO_CROSS"; } >"$TMP/ho-again.jsonl"
+check "24.1 answered once, sent again → still waiting, pass" "$(ho_mk "$TMP/ho-again.jsonl" sess-24a)" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+{ ho_send toolu_A win-94 "$HO_CROSS"; ho_send toolu_B mac-1 "$HO_CROSS"; ho_reply win-94; } >"$TMP/ho-two.jsonl"
+check "24.2 two sessions asked, one answered → pass" "$(ho_mk "$TMP/ho-two.jsonl" sess-24b)" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+{ ho_send toolu_A win-94 "$HO_CROSS"
+  ho_reply win-94 | jq -c '{type:"queue-operation",content:.attachment.prompt}'; } >"$TMP/ho-queue.jsonl"
+check "24.3 answer arriving as a queue-operation → block" "$(ho_mk "$TMP/ho-queue.jsonl" sess-24c)" 2 "nothing is running" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+check "24.4 only a completed task → block" \
+  "$(mk "$WATCH_PLAIN" '[{"id":"b","type":"shell","status":"completed","description":"build"}]' sess-24d)" 2 "nothing is running" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+
+# 25. A block that cannot be counted is not made: nothing would bound the run.
+mkdir -p "$TMP/state/blocks-sess-25/x"
+check "25 unwritable block counter → pass" "$(mk "$WATCH_PLAIN" '[]' sess-25)" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+
+# 26. The key file. Every other case passes the key in a variable, which almost
+#     no install does.
+mkdir -p "$TMP/keyhome/.config/typesafe"; printf 'dummy-from-file' >"$TMP/keyhome/.config/typesafe/api_key"
+check "26 key read from ~/.config/typesafe/api_key → judged" "$(mk "$NEUTRAL" '[]' sess-26)" 2 "did nothing at all" \
+  STINGRAY=1 TYPESAFE_API_KEY= HOME="$TMP/keyhome" "$(to "$NOACT_PORT")"
+
+# 27. qset_hash names the question set, so it is the same for two different turns.
+check "27 one turn → pass" "$(mk "$NEUTRAL" '[]' sess-27)" 0 "-" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$UNDER_PORT")"
+check "27 a second turn, other text → pass" "$(mk "$NEUTRAL 都推上去了。" '[]' sess-27)" 0 "-" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$UNDER_PORT")"
+result "27.1 same qset_hash as the first" \
+  jq -se 'map(select(.session=="sess-27") | .qset_hash) | length > 1 and (unique | length) == 1 and (.[0] | length) == 16' "$TMP/state/decisions.jsonl"
+
+# 28. The tool list is this turn's alone.
+{ jq -cn '{type:"user",promptId:"earlier",message:{content:"a"}}'
+  jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Edit"}]}}'
+  jq -cn '{type:"user",promptId:"11111111-2222-3333-4444-555555555555",message:{content:"b"}}'
+  jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Read"}]}}'; } >"$TMP/two-turns.jsonl"
+check "28 transcript with an earlier turn → sent" \
+  "$(mk "$NEUTRAL" '[]' sess-28 | jq -c --arg t "$TMP/two-turns.jsonl" '.transcript_path=$t')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "28.1 only this turn's tools are listed" \
+  jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' <(tail -n 1 "$TMP/captured-ZERO")
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
