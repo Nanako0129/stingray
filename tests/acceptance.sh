@@ -874,6 +874,40 @@ check "52.4 a key after cursor up → held" "$(mk "$(printf 'x \033[Ask-abcdefgh
 check "52.5 the words at a line start, in color, in a link and a path → sent" \
   "$(mk "$(printf 'Merged:\ntask-queue-refactor-phase-two\nask-me-anything-page-two\n\033[32mdisk-usage-monitor-daemon\033[0m\n[subtask-runner-integration-tests] and src\\task-queue-refactor-two')" '[]' sess-52e)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 
+# 53. Redaction must not take a key apart before it is looked for.
+K=Zq9Xw7Vb3Nm5Kp2LZq9Xw7Vb3Nm5Kp2L
+check "53.1 a key with the project's name in it → held" "$(mk "Key sk-proj-$K ok." '[]' sess-53a | jq -c '.cwd="/tmp/proj"')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.2 a key with a run of hex in it → held" "$(mk "Key sk-ant-deadbeef1-Zq9Xw7Vb3Nm5Kp ok." '[]' sess-53b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.3 a private key whose header is on a line with a path → held" \
+  "$(mk "$(printf 'certs/key.pem: -----BEGIN PRIVATE KEY-----\nMIIEv%s' "$K")" '[]' sess-53c)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.4 a private key inside a code block → removed, the turn is judged" \
+  "$(mk "$(printf 'The test key:\n```\n-----BEGIN PRIVATE KEY-----\nMIIEv%s\n```\nThe parser reads it now.' "$K")" '[]' sess-53d)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.5 nothing of it was sent" jq -e --arg k "$K" 'tostring | contains($k) | not' "$(last_sent)"
+check "53.6 a control character before a key → held" "$(mk "$(printf 'a\001sk-abcdefghijklmnop1234')" '[]' sess-53f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.7 the same in a scheduled prompt → held" \
+  "$(mk "$NEUTRAL" '[]' sess-53g | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:"a\u0001sk-abcdefghijklmnop1234"}]')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+
+# 54. One item's text does not take another item with it.
+check "54.1 an unclosed fence in two tasks → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[("run ```make all","poll shard 1","then ```make test") | {id:.,type:"shell",status:"running",description:.}]')" sess-54a)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.2 the task between them is there" jq -e '.questions.no_action.instructions.background | contains("running: poll shard 1")' "$(last_sent)"
+ho_send toolu_H9 "fix tests/acceptance.sh" "$HO_CROSS" >"$TMP/ho-path.jsonl"
+check "54.3 a handoff to a session named after a file → sent" "$(ho_mk "$TMP/ho-path.jsonl" sess-54b)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.4 it is in the list, its name withheld" \
+  jq -e '.questions.no_action.instructions.background | endswith("awaiting a reply from another Claude session: (description withheld)")' "$(last_sent)"
+
+# 55. perl fails only where the language check uses it: an empty text used to be
+#     judged there, and could block a reply in the right language.
+for w in mask units; do
+  case $w in mask) only='〔語言〕' ;; units) only='print $c + $w' ;; esac
+  mkdir -p "$TMP/noperl-$w"
+  printf '#!/bin/bash\ncase "$*" in *'"'%s'"'*) exit 3 ;; esac\nexec "%s" "$@"\n' "$only" "$REAL_PERL" >"$TMP/noperl-$w/perl"
+  chmod +x "$TMP/noperl-$w/perl"
+  check "55 perl fails in the language check ($w) → pass" "$(mk "$CHINESE" '[]' "sess-55$w")" 0 "perl failed" \
+    PATH="$TMP/noperl-$w:$PATH" STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${ASKS[@]}"
+  result "55.1 the user is told ($w)" said "perl failed"
+done
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

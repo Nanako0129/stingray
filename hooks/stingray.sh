@@ -251,7 +251,7 @@ fields=$(jq -r '
            "failed", "error", "errored", "killed", "stopped", "terminated",
            "cancelled", "canceled", "exited", "timeout", "timed_out"] | index($st) == null)] | length)
       + ((.session_crons // []) | length)) catch "unknown"),
-    f("bg_text"; def own: tostring | gsub("[\u0001\u0002]"; ""); try (
+    f("bg_text"; def own: tostring | gsub("[\u0001\u0002]"; " "); try (
       [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)" | own)"),
         ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)" | own)") ]
       | if length == 0 then "nothing running or scheduled" else join("\n\u0002| ") end) catch "") end' 2>/dev/null)
@@ -401,7 +401,8 @@ lang_ask=0; want=""; want_name=""
 if [ "${STINGRAY_LANG:-}" = "1" ]; then
   want=$(lang_setting)
   if [ -n "$want" ]; then
-    units=$(prose_units "$last")
+    units=$(prose_units "$last") || unavailable perl "unavailable — perl failed" \
+      "perl failed while measuring the reply, so no turn is being judged."
     case "$units" in ''|*[!0-9]*) ;; *) [ "$units" -ge 12 ] && lang_ask=1 ;; esac
   fi
 fi
@@ -456,12 +457,13 @@ if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
         | jq -rs -f "$HERE/handoffs.jq" 2>/dev/null); then
       # Not read from a here-string: bash writes that to a temporary file, and with
       # nowhere to put one the hook ended in an error instead of a message.
-      sep=$'\002| '
+      sep=$'\002| '; mark=$'\001'   # as for the other items: a name can hold a path
       set -f; IFS=$'\n'
       for one in $handoffs; do
         running=$((running + 1))
         ho_text="$ho_text${ho_text:+
-$sep}awaiting a reply from another Claude session: $one"
+$sep}awaiting a reply from another Claude session:
+$mark$one"
       done
       unset IFS; set +f
     else
@@ -571,11 +573,16 @@ redact_text() {
   # carry a curl command with a header in it.
   perl -0777 -se "$SECRET_SUB"'
     $_ = <STDIN>; $_ = "" unless defined;
-    s/\bAuthorization\s*:\s*\S+(\s+\S+)?/Authorization: <redacted>/gi;
+    # These two mark the items of the list, below. A space, not nothing, which
+    # would join what stands around them: "a", \x01, "sk-..." read as "ask-...".
+    tr/\x01\x02/  / if $kind eq "message";
+    s/\bAuthorization\s*:\s*\S+(\s+[^\s\x02]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
-    s/```.*?```/ /gs;                      # fenced code blocks (paired)
+    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
+    # Before a quote, inline code or a path takes the header and leaves the key.
+    exit 10 if /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
     s/^\s*>.*$/ /mg;                       # block quotes
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
@@ -584,13 +591,15 @@ redact_text() {
       && !m{\b[\w.-]+/[\w./-]+\.[A-Za-z0-9]{1,6}\b}                       # relative paths
       && !m{\b[\w-]+\.(?:rs|swift|py|ts|tsx|js|jsx|sh|json|toml|ya?ml|lock|md|c|h|cpp|go|rb|java|kt)\b}
     } split /^/m;
+    # Before the rules that replace a part of a word: "sk-proj-..." in a folder
+    # named proj, or a key with a run of hex, was cut in two and its rest sent.
+    exit 10 if secret($_);
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
     for my $w (grep { length > 2 } split /\s*,\s*/, ($n // "")) {
       my $q = quotemeta $w; s/\b$q\b/<project>/gi;
     }
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
-    exit 10 if secret($_);
     if ($kind eq "message") {
       s/\n+\z//;
       $_ = substr($_, -2400) if length > 2400;
@@ -649,7 +658,7 @@ mask_language_names() {
     s/(?<![A-Za-z])(?:simplified\s+chinese|traditional\s+chinese|chinese|english|japanese|korean)(?![A-Za-z])/〔語言〕/gi'
 }
 lang_text=""
-[ "$lang_ask" = "1" ] && lang_text=$(printf '%s' "$redacted" | mask_language_names)
+[ "$lang_ask" = "1" ] && { lang_text=$(printf '%s' "$redacted" | mask_language_names) || redact_failed $?; }
 
 [ -n "$redacted" ] || exit 0
 
