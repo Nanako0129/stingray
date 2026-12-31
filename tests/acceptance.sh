@@ -638,6 +638,9 @@ sk-abcdefghijklmnop1234 now." '[]' sess-30b)" 0 "payload held" STINGRAY=1 "${ZER
 check "30.3 a key right after a full-width colon → held" "$(mk "金鑰：sk-abcdefghijklmnop1234" '[]' sess-30c)" 0 "payload held" \
   STINGRAY=1 "${ZEROS[@]}"
 
+check "30.4 a key after a terminal color code → held" "$(mk "$(printf 'Key \033[31msk-abcdefghijklmnop1234')" '[]' sess-30d)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+
 # 31. A threshold awk cannot read as a number.
 check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
   STINGRAY=1 STINGRAY_TAU=0,5 "${JEV[@]}" "$(to "$UNDER_PORT")"
@@ -659,6 +662,15 @@ check "32.2 one item names a file → sent" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.3 the other item still arrives" \
   jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+check "32.6 a description that begins with > → sent" \
+  "$(mk "$NEUTRAL" '[{"id":"a","type":"shell","status":"running","description":"> 90% coverage watch"},{"id":"b","type":"shell","status":"running","description":"Build"}]' sess-32f)" 0 "-" \
+  STINGRAY=1 "${ZEROS[@]}"
+result "32.7 the whole list, as written" \
+  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' <(tail -n 1 "$TMP/captured-ZERO")
+{ ho_send toolu_A win-check "$HO_CROSS"; ho_send toolu_B "fix stingray.sh now" "$HO_CROSS"; } >"$TMP/ho-names.jsonl"
+check "32.8 one handoff names a file → sent" "$(ho_mk "$TMP/ho-names.jsonl" sess-32h)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "32.9 the other handoff still arrives" \
+  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' <(tail -n 1 "$TMP/captured-ZERO")
 git init -q "$TMP/checkout2" && git -C "$TMP/checkout2" remote add origin https://example.invalid/me/secretproduct.git
 check "32.4 session moved out of its project → sent" "$(mk "Done with secretproduct, all tests pass." '[]' sess-32d)" 0 "-" \
   STINGRAY=1 CLAUDE_PROJECT_DIR="$TMP/checkout2" "${ZEROS[@]}"

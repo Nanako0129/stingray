@@ -276,7 +276,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 最小的設定是單獨開 `STINGRAY_SHAPE3=1`：每一輪一個題目，問回覆有沒有承諾要盯著什麼。背景有東西在跑時，同一次請求會再帶第二題（`watch_mismatch`），而且連同工具清單與背景狀態一起送出；即使 `STINGRAY_SHAPE3_JUDGE` 沒開，也會問、也會記錄。
 
-其餘參數設定：`STINGRAY_TAU`（0.5；須大於 0 且不超過 1，其他值一律當成 0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串）、`STINGRAY_TRANSCRIPT_TAIL_BYTES`（128 MiB：在 transcript 最後這麼多位元組裡找這一輪的開頭；這一輪開始得更早，或內容超過 32 MiB 時，工具清單會以「無法取得」送出），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
+其餘參數設定：`STINGRAY_TAU`（0.5；須為大於 0 且不超過 1 的小數，其他值一律當成 0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串）、`STINGRAY_TRANSCRIPT_TAIL_BYTES`（128 MiB：在 transcript 最後這麼多位元組裡找這一輪的開頭；這一輪開始得更早，或內容超過 32 MiB 時，工具清單會以「無法取得」送出），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
 
 ## 什麼東西會離開你的電腦
 

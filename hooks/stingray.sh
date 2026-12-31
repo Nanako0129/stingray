@@ -567,16 +567,18 @@ fi
 # description and separator is on its own: on one line, a single "Run
 # tests/acceptance.sh" erased every other item, and the list went out as
 # unavailable. An item left with no description says that it was withheld, so
-# that it does not read as work with nothing to it. tr joins the lines again.
+# that it does not read as work with nothing to it. The \u0001 keeps a description
+# that begins with ">" from being dropped as a quoted line. tr joins the lines
+# again and removes it.
 bg_text=$(printf '%s' "$input" | jq -r '
   if (.background_tasks | type) != "array" then empty else
-  [ (.background_tasks[] | "\(.status):\n\(.description // "(no description)")"),
-    ((.session_crons // [])[]? | "scheduled:\n\(.prompt // "(no prompt)")") ]
+  [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)")"),
+    ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)")") ]
   | if length == 0 then "nothing running or scheduled" else join("\n| ") end end' 2>/dev/null)
 [ -n "$bg_text" ] || bg_text="background list unavailable"
 # Only the session's name leaves the machine for a handoff, never the message.
 if [ -n "$handoffs" ]; then
-  ho_text=$(printf '%s\n' "$handoffs" | sed 's/^/awaiting a reply from another Claude session: /' | paste -sd'|' - | sed 's/|/ | /g')
+  ho_text=$(printf '%s\n' "$handoffs" | sed 's/^/awaiting a reply from another Claude session: /; 2,$s/^/| /')
   case "$bg_text" in
     "nothing running or scheduled") bg_text="$ho_text" ;;
     *) bg_text="$bg_text
@@ -584,7 +586,8 @@ if [ -n "$handoffs" ]; then
   esac
 fi
 bg_text=$(printf '%s' "$bg_text" | redact_text \
-  | perl -0777 -pe 's/:[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' | tr '\n' ' ')
+  | perl -0777 -pe 's/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' \
+  | tr '\n' ' ' | tr -d '\001')
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
@@ -627,8 +630,9 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # sk- needs something other than a letter or digit before it, or every
 # "task-..." and "disk-..." holds the request. A JSON escape before it counts as
 # well, although it ends in a letter or digit: \n, and under Codex, whose jq
-# writes every non-ASCII character that way, \uff1a for a full-width colon.
-if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4})sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+# writes every non-ASCII character that way, \uff1a for a full-width colon. So does
+# a terminal color code, which ends in m.
+if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
   echo "(stingray: payload held — secret pattern in outgoing request)" >&2
   exit 0
 fi

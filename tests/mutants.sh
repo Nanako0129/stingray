@@ -191,7 +191,7 @@ mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || exit 0' '2>/dev/nul
 mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
 mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$(j '"'.cwd'"')}' '$(j '"'.cwd'"')'
-mutate "task-is-a-key" "30.1" '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4})sk-' 'sk-'
+mutate "task-is-a-key" "30.1" '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-' 'sk-'
 mutate "key-after-newline" "30.2" '|\\[bfnrt]|' '|'
 mutate "tau-unchecked" "31.1" '|| TAU=0.5' '|| :'
 mutate "tau-zero" "31.4" '[0-9]*[1-9][0-9]*|1' '[0-9]+|1'
