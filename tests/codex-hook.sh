@@ -105,4 +105,14 @@ rm -f "$tmp/allow-captured"
 payload "金鑰：sk-abcdefghijklmnop1234" '[]' | bash "$ROOT/hooks/stingray-codex.sh" >/dev/null 2>&1
 [ ! -s "$tmp/allow-captured" ] || { echo "codex-hook: a key after a CJK character was sent" >&2; exit 1; }
 
+# A block and something to say in the same run: stdout stays one JSON object.
+python3 "$ROOT/tests/stub_server.py" scores "$tmp/half-port" "$tmp/half-captured" no_action=2,broken_promise=0.9 &
+half_pid=$!
+for _ in $(seq 1 250); do [ -s "$tmp/half-port" ] && break; sleep 0.02; done
+out=$(payload "I will fix that now." '[]' |
+  STINGRAY=1 STINGRAY_ENDPOINT="http://127.0.0.1:$(cat "$tmp/half-port")/v1" bash "$ROOT/hooks/stingray-codex.sh")
+kill "$half_pid"
+printf '%s' "$out" | jq -se 'length == 1 and .[0].decision == "block"' >/dev/null || {
+  echo "codex-hook: more than the block on stdout" >&2; exit 1; }
+
 echo "codex-hook: OK (v$version)"

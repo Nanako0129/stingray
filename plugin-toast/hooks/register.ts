@@ -43,8 +43,11 @@ export const register: Register = on => {
     try {
       const dir = (await isOn($)) ? await stateDir($) : undefined
       if (dir) {
-        await $.fs.write(`${dir}/toast-${e.session_id}`, '')
-        box = `${dir}/toast-${e.session_id}`
+        const path = `${dir}/toast-${e.session_id}`
+        // The hook uses the file only when it is fresh, so it is written every
+        // time, with whatever a turn that could not read it left there.
+        await $.fs.write(path, (await $.fs.exists(path)) ? await $.fs.read(path) : '')
+        box = path
       }
     } catch {
       box = undefined
@@ -57,8 +60,8 @@ export const register: Register = on => {
       if (line) $.ui.toast(line, { timeoutMs: SHOW_MS })
       if (box) {
         const said = (await $.fs.read(box)).trim()
-        await $.fs.remove(box)
         if (said) $.ui.toast(said, { timeoutMs: SHOW_MS })
+        await $.fs.remove(box)
       }
     } catch {
       // A toast is a courtesy: the turn ends as stingray decided either way.

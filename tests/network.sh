@@ -439,8 +439,8 @@ mkdir -p "$TMP/l6/decisions.jsonl"
 start_stub wronglang
 run_lang "$TMP/l6" "$(mkl "$LEN" net-l6)" STINGRAY_LANG=1; rc=$?
 kill "$STUB_PID" 2>/dev/null; STUB_PID=
-{ [ "$rc" = 0 ] && [ ! -s "$TMP/l6.err" ]; } \
-  && say ok "L6 unwritable decision log → not blocked, nothing printed" \
+{ [ "$rc" = 0 ] && grep -q "cannot write in" "$TMP/l6.err"; } \
+  && say ok "L6 unwritable decision log → not blocked, and said" \
   || say no "L6 unwritable decision log → exit $rc; stderr: $(head -c 120 "$TMP/l6.err")"
 
 # L7. Nothing to judge, nothing sent.

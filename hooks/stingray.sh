@@ -214,13 +214,16 @@ jev_blocks=0
 
 # Without any one of these nothing is judged; without awk a score over the
 # threshold was even logged as a pass. There is no session id to go by yet, so
-# the message is shown once a day. See tell() below for why it is on stdout.
+# the message is shown once a day. The marker is not in /tmp, where anyone could
+# have put a link by that name. See tell() below for why it is on stdout.
 for c in jq perl curl awk; do
   command -v "$c" >/dev/null 2>&1 && continue
   echo "(stingray: unavailable — $c not found)" >&2
-  told="${TMPDIR:-/tmp}/stingray-no-$c-$(date +%F)"
+  told="$STATE_DIR/stingray-no-$c-$(date +%F)"
   [ -e "$told" ] || printf '{"systemMessage":"stingray: %s is not installed, so no turn is being judged."}\n' "$c"
-  : 2>/dev/null >"$told"
+  { mkdir -p "$STATE_DIR" && : >"$told" \
+      && printf '{"ts":"%s","shape":"unavailable","reason":"no-%s"}\n' "$(date -u +%FT%TZ)" "$c" >>"$STATE_DIR/decisions.jsonl"
+  } 2>/dev/null
   exit 0
 done
 
@@ -252,26 +255,40 @@ session=$(j '.session_id')
 # (issue #29) was reported, so each looked exactly like a turn judged and passed.
 # tell <slug> <sentence> says it once per session: in the toast mod's file when
 # that mod is waiting for one (plugin-toast), otherwise as a systemMessage.
+#
+# The sentences are kept until the hook exits and go out as one JSON object: two
+# are not valid output, and under Codex the block itself is an object on stdout.
+# A hook that exits 2 has no stdout to speak of, so there they stay untold and
+# are said on a later turn.
+to_tell=""; slugs=""
 tell() {
-  ( secs=; log unavailable "" false "$1" ) 2>/dev/null
-  local d told=
-  for d in "$STATE_DIR" "${TMPDIR:-/tmp}"; do
-    [ -e "$d/stingray-told-$1-$session" ] && return
-    [ -z "$told" ] && { : >"$d/stingray-told-$1-$session"; } 2>/dev/null && told=1
-  done
-  [ -f "$STATE_DIR/toast-$session" ] \
-    && { printf '%s\n' "$2" >>"$STATE_DIR/toast-$session"; } 2>/dev/null && return
-  jq -cn --arg m "stingray: $2" '{systemMessage: $m}'
+  ( secs=; telling=1; log unavailable "" false "$1" ) 2>/dev/null
+  [ -e "$STATE_DIR/stingray-told-$1-$session" ] && return
+  to_tell="$to_tell${to_tell:+ }$2"; slugs="$slugs $1"
+}
+finish() {
+  local rc=$? s
+  [ -n "${answer:-}" ] && rm -f "$answer"
+  [ -n "$to_tell" ] || return
+  # The mod touches its file as each turn ends. An old one was left by a mod that
+  # is gone, and nobody would read what is put there.
+  if [ -n "$(find "$STATE_DIR/toast-$session" -mmin -1 2>/dev/null)" ] \
+      && { printf '%s\n' "$to_tell" >>"$STATE_DIR/toast-$session"; } 2>/dev/null; then :
+  elif [ "$rc" = 0 ]; then jq -cn --arg m "stingray: $to_tell" '{systemMessage: $m}'
+  else return; fi
+  for s in $slugs; do : 2>/dev/null >"$STATE_DIR/stingray-told-$s-$session"; done
+}
+trap finish EXIT
+cannot_write() {
+  [ -n "${telling:-}" ] && exit 0   # the record of this very failure
+  unavailable state "unavailable — cannot write in $STATE_DIR" \
+    "cannot write in its state directory ($STATE_DIR), so no turn is being judged."
 }
 unavailable() {  # unavailable <slug> <stderr marker> <sentence>; the turn ends unjudged
   echo "(stingray: $2)" >&2
   tell "$1" "$3"
   exit 0
 }
-# An unwritable directory would send the request and then drop its answer, since
-# a block that cannot be counted is not made.
-{ mkdir -p "$STATE_DIR" && [ -w "$STATE_DIR" ]; } 2>/dev/null \
-  || unavailable state "unavailable — cannot write $STATE_DIR" "cannot write its state directory ($STATE_DIR), so no turn is being judged."
 count_file="$STATE_DIR/blocks-$session"
 blocks=$(cat "$count_file" 2>/dev/null || echo 0)
 case "$blocks" in ''|*[!0-9]*) blocks=0 ;; esac
@@ -291,6 +308,11 @@ fi
 last=$(j '.last_assistant_message')
 [ -n "$last" ] && [ "$last" != "null" ] || exit 0
 
+# An unwritable directory would send the request and then drop its answer, since
+# a block that cannot be counted is not made.
+{ mkdir -p "$STATE_DIR" && [ -w "$STATE_DIR" ]; } 2>/dev/null \
+  || cannot_write
+
 log() {   # log <shape> <score> <would_block> [reason]
   printf '%s\n' "$(jq -cn \
     --arg ts "$(date -u +%FT%TZ)" --arg s "$session" --arg m "$MODE" \
@@ -299,7 +321,7 @@ log() {   # log <shape> <score> <would_block> [reason]
     '{ts:$ts,session:$s,prompt_id:$pid,mode:$m,shape:$shape,score:$score,
       would_block:$wb,model:$model,qset_hash:$qh,secs:$secs}
      + (if $why == "" then {} else {reason:$why} end)')" 2>/dev/null >>"$STATE_DIR/decisions.jsonl" \
-    || exit 0
+    || cannot_write
 }
 # A record that cannot be written is a failure path like any other, and every
 # failure path exits 0. 2>/dev/null comes before the redirection on purpose:
@@ -317,7 +339,7 @@ block() {  # block <message>; the one exit that blocks
   # If the budget cannot be recorded, do not block. An unrecorded block is an
   # unbounded one: on a re-entry where stop_hook_active is unavailable nothing
   # would count the rounds. Failing to write is a failure path like any other.
-  printf '%s\n' "$((blocks + 1))" 2>/dev/null >"$count_file" || exit 0
+  printf '%s\n' "$((blocks + 1))" 2>/dev/null >"$count_file" || cannot_write
   printf '%s\n' "$1" >&2
   exit 2
 }
@@ -661,7 +683,8 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
         elif .key == "watch_claim"
         then .value.instructions += {final_text: $ft}
         else .value.instructions += {final_text: $ft, tools: $tl, background: $bg} end))}
-') || exit 0
+' 2>/dev/null) || unavailable questions "unavailable — questions.json cannot be read" \
+  "questions.json cannot be read, so no turn is being judged. Reinstall the plugin."
 
 # Scan the exact bytes about to be transmitted, not one field of them. The body
 # also carries tool names taken from the transcript, background statuses and the
@@ -698,8 +721,9 @@ case "$ENDPOINT" in
        "STINGRAY_ENDPOINT is not HTTPS, so nothing is sent and no turn is being judged." ;;
 esac
 
-out=$(mktemp) || exit 0
-trap 'rm -f "$out"' EXIT
+answer=$(mktemp 2>/dev/null) || unavailable tmp "unavailable — no temporary file" \
+  "cannot create a temporary file, so no turn is being judged."   # finish() removes it
+out=$answer
 # The key and the body reach curl as config lines on stdin, never as arguments.
 # Any process on the machine can read a running program's arguments, and the key
 # was among them for as long as each request took. Windows also converts a native

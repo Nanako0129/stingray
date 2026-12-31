@@ -11,11 +11,12 @@ function engine(on: On, env: Record<string, string>, stop: { block?: string }, w
   const seen = { toasts: [] as string[], files: new Map<string, string>() }
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.write', (_, e) => { seen.files.set(e.path, e.text); return { value: undefined } })
+  on('fs.exists', (_, e) => ({ value: seen.files.has(e.path) }))
   on('fs.read', (_, e) => ({ value: seen.files.get(e.path) ?? '' }))
   on('fs.remove', (_, e) => { seen.files.delete(e.path); return { value: undefined } })
   on('ui.toast', (_, e) => { seen.toasts.push(String(e.text)); return { value: undefined } })
   on('classic.Stop', () => {
-    for (const path of seen.files.keys()) seen.files.set(path, writes)
+    for (const [path, had] of seen.files) seen.files.set(path, had + writes)
     return stop
   })
   return seen
@@ -35,6 +36,15 @@ test('what the hook could not judge is shown', async ($, on) => {
   const seen = engine(on, { STINGRAY_LANG: '1', HOME: '/h' }, {}, 'Not judging turns: the API key was rejected\n')
   await $.classic.Stop(STOP)
   expect(seen.toasts).toEqual(['Not judging turns: the API key was rejected'])
+})
+
+test('a message left by a turn that could not read it is shown on the next', async ($, on) => {
+  const seen = engine(on, { STINGRAY: '1', HOME: '/h' }, {})
+  await $.classic.Stop({ ...STOP, session_id: 's1' })
+  seen.files.set('/h/.local/state/stingray/toast-s1', 'left behind')
+  await $.classic.Stop({ ...STOP, session_id: 's1' })
+  expect(seen.toasts).toEqual(['left behind'])
+  expect(seen.files.size).toBe(0)
 })
 
 test('a passing turn and another hook\'s block show nothing', async ($, on) => {

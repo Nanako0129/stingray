@@ -595,7 +595,7 @@ check "24.4 only a completed task → block" \
 
 # 25. A block that cannot be counted is not made: nothing would bound the run.
 mkdir -p "$TMP/state/blocks-sess-25/x"
-check "25 unwritable block counter → pass" "$(mk "$WATCH_PLAIN" '[]' sess-25)" 0 "-" \
+check "25 unwritable block counter → pass" "$(mk "$WATCH_PLAIN" '[]' sess-25)" 0 "cannot write" \
   STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
 
 # 26. The key file. Every other case passes the key in a variable, which almost
@@ -723,17 +723,48 @@ check "36.3 one score missing, the other over the threshold → block" "$(mk "$N
 mkdir -p "$TMP/readonly"; chmod 500 "$TMP/readonly"; : >"$TMP/captured-ZERO"
 check "37 unwritable state directory → pass" "$(mk "$NEUTRAL" '[]' "sess-37-$$")" 0 "cannot write" \
   STINGRAY_STATE_DIR="$TMP/readonly" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
-result "37.1 the user is told" said "cannot write its state directory"
+result "37.1 the user is told" said "cannot write in its state directory"
 result "37.2 no request was made" [ ! -s "$TMP/captured-ZERO" ]
 chmod 700 "$TMP/readonly"
 
 # 38. A missing tool. Only jq used to be checked; without perl the redacted text
 #     came out empty and every turn passed as "nothing left to judge".
 mkdir -p "$TMP/noperl"
-for c in bash jq curl awk cat date mkdir dirname; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
+for c in bash jq curl awk cat date mkdir dirname find rm; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
 check "38 no perl → pass" "$(mk "$NEUTRAL" '[]' sess-38)" 0 "perl not found" \
   PATH="$TMP/noperl" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
 result "38.1 the user is told" said "perl is not installed"
+
+# 39. Two things to say in one run are one JSON object, and a message a block
+#     kept from being shown is not marked as told.
+{ ho_send toolu_H1 win-94 "$HO_CROSS"; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"SendMessage"'; } >"$TMP/ho-broken3.jsonl"
+check "39 scan failed and key rejected → pass" "$(ho_mk "$TMP/ho-broken3.jsonl" sess-39)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "39.1 both said in one object" \
+  jq -se 'length == 1 and (.[0].systemMessage | contains("handoffs") and contains("rejected"))' "$TMP/stdout"
+check "39.2 one score missing, the other blocks → block" "$(mk "$NEUTRAL" '[]' sess-39b)" 2 "declared an action" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$HALF_PORT")"
+result "39.3 nothing on stdout beside a block" silent
+start_stub scores HALFPASS no_action=2
+check "39.4 the next turn passes → pass" "$(mk "$NEUTRAL" '[]' sess-39b)" 0 "-" STINGRAY=1 "${JEV[@]}" "$(to "$HALFPASS_PORT")"
+result "39.5 and says what the block held back" said "left some questions unanswered"
+
+# 40. More that used to be silent: a questions.json that is not JSON, and a turn
+#     with nothing to judge, which has nothing to report either.
+echo '{broken' >"$TMP/bad-questions.json"
+check "40.1 questions.json is not JSON → pass" "$(mk "$NEUTRAL" '[]' sess-40a)" 0 "questions.json cannot be read" \
+  STINGRAY=1 STINGRAY_QUESTIONS="$TMP/bad-questions.json" "${ZEROS[@]}"
+result "40.2 the user is told" said "questions.json cannot be read"
+chmod 500 "$TMP/readonly"
+check "40.3 nothing to judge, state directory unwritable → pass" "$(mk "" '[]' sess-40b)" 0 "-" \
+  STINGRAY_STATE_DIR="$TMP/readonly" STINGRAY=1 "${ZEROS[@]}"
+result "40.4 says nothing" silent
+chmod 700 "$TMP/readonly"
+result "40.5 the missing perl of case 38 is on record" jq -se 'any(.[]; .reason == "no-perl")' "$TMP/state/decisions.jsonl"
+
+# 41. A toast file left by a mod that no longer runs must not swallow messages.
+touch -t 202601010000 "$TMP/state/toast-sess-41"
+check "41 key rejected, stale toast file → pass" "$(mk "$NEUTRAL" '[]' sess-41)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "41.1 the user is told on stdout" said "rejected the API key"
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
