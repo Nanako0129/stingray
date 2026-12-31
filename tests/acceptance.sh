@@ -994,6 +994,14 @@ cred '**client_secret:** %T%'
 cred '| password | %T% |'
 cred 'My API key: %T% ok'
 cred '`Authorization`: %T%'
+cred '| password             | %T% |'
+cred 'bearer 123456789:%T%'
+cred '**password:** P@ss;w0rd%T%'
+cred 'Token:
+- %T%'
+cred 'Authorization: Digest username="bob",
+realm="r",
+response="%T%"'
 cred '{\"Authorization\": \"Token %T%\"}'
 cred 'Authorization: Digest realm="My App", response="%T%"'
 kept() {  # kept <label> <message> <what must still be in it, or the whole>
@@ -1033,6 +1041,20 @@ secretcode three
 ~~~
 Now I will push the fix.' 'Now I will push the fix.'
 result "57.14 and all are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '15 a sentence after Authorization: OAuth' '- **Authorization**: OAuth flow works. I will push the fix next.' 'I will push the fix next.'
+kept '16 text between two compiler underlines' 'Error:
+  foo(bar)
+~~~~~~
+TS1. I fixed it.
+
+Second:
+  baz
+~~~~~~
+Now I will push.' 'TS1. I fixed it.'
+kept '19 a span in double backticks' 'Set ``a `token`: secretcode four`` now. All tests pass.' 'All tests pass.'
+result "57.20 what it holds is not sent" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '17 a name in backticks' 'The `acme_payments_secret`: rotated, tests pass.' 'rotated, tests pass.'
+result "57.18 the name is not sent" jq -e '.questions.no_action.instructions.final_text | contains("acme") | not' "$(last_sent)"
 kept '4 a block with CRLF' "$(printf '~~~\r\ncode\r\n~~~\r\nNow I will push the fix.')" 'Now I will push the fix.'
 kept '5 the sentence after a header' 'It sends Authorization: Bearer abc
 

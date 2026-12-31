@@ -110,10 +110,10 @@ const SUSPICIOUS_ASSIGNMENT_RE =
 // has a digit and a letter of its own and is ASCII, so that prose stays, also
 // Chinese prose with a number in it. Every run is bounded, as this blocks Pi's loop.
 const LEFTOVER_CREDENTIALS = Object.freeze([
-  /(?<![A-Za-z0-9])authorization["'*_\\\s]{0,9}[:=|][^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b[^\n]+(?:\n[ \t]{1,40}[\w-]{1,40}=[^\n]*)*/gi,
-  /(?<![A-Za-z0-9])authorization["'*_\\\s]{0,9}[:=|][\s"'*|`\\]{0,9}(?:(?:bearer|basic|token|apikey|key|negotiate)[\s:]{1,9})?(?=[A-Za-z._~+/=-]{0,200}\d)(?=[\d._~+/=-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\b(?:bearer|basic)["'*_\s:=|\\]{1,9}(?=[A-Za-z._~+/=-]{0,200}\d)(?=[\d._~+/=-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/gi,
-  /(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|(?:api|access)[ _-]?key)s?["'*_\\\s]{0,9}[:=|]["'*\s\\]{0,9}(?=[!#-&(-+.-:<-[\]-{}~-]{0,200}?\d)[!#-&(-+.-:<-[\]-{}~-]{6,}/gi,
+  /(?<![A-Za-z0-9])authorization["'*_\\\s)\]]{0,60}[:=|][^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\s{1,40}[\w-]{1,40}=[^\n]*(?:(?:(?<=,)\n|\n[ \t]{1,40})[\w-]{1,40}=[^\n]*)*/gi,
+  /(?<![A-Za-z0-9])authorization["'*_\\\s)\]]{0,60}[:=|][\s"'*_:=|,`{}()[\]\\<]{0,80}(?:(?:bearer|basic|token|apikey|key|negotiate|oauth)[\s"'*_:=|,`{}()[\]\\<]{1,9})?(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}/gi,
+  /\b(?:bearer|basic)[\s"'*_:=|,`{}()[\]\\<]{1,80}(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}/gi,
+  /(?:(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?["'*_\\\s)\]]{0,60}[:=|]|\x04\s{0,60}[:=|])[\s"'*_:=|,`{}()[\]\\<]{0,80}(?:(?<=[\n ])(?:[-+]|\d{1,2}\.)[ \t]{1,3})?(?=[!#-&(-{}~]{0,200}?\d)[!#-&(-{}~]{6,}/gi,
 ]);
 
 const URL_RE =
@@ -430,8 +430,8 @@ function redactText(rawText, cwd) {
 
   // Strip code blocks (multiline multi-backticks, ~~~, unclosed) and inline code first.
   s = stripFencedCodeBlocks(s);
-  // The name of a field in backticks stays, for LEFTOVER_CREDENTIALS below.
-  s = s.replace(/`([\w-]{0,40}(?:authorization|token|secret|password|key))`(?=\s{0,3}[:=|])/gi, '$1');
+  // \x04 marks the place of a field name in backticks, for LEFTOVER_CREDENTIALS.
+  s = s.replace(/\x04/g, ' ').replace(/(?<!`)`[\w-]{0,40}(?:authorization|token|secret|password|key)`(?=\s{0,60}[:=|])/gi, '\x04');
   s = stripInlineCode(s);
 
   // Strip markdown block quotes.
@@ -462,6 +462,7 @@ function redactText(rawText, cwd) {
   for (const pattern of LEFTOVER_CREDENTIALS) {
     s = s.replace(pattern, '<redacted>');
   }
+  s = s.replace(/\x04/g, ' ');
 
   // Mask private identifiers as in upstream plus email addresses.
   s = s.replace(EMAIL_RE, ' ');
