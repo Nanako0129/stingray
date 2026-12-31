@@ -920,6 +920,12 @@ result "53.16 nothing of the blocks" \
 check "53.19 short words the user listed → sent" "$(mk '禪 的測試都過了，QA 也過了，QA-lab 可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=" QA-lab , 禪,QA" "${ZEROS[@]}"
 result "53.20 they are masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project> 的") and contains("，<project> 也") and contains("，<project> 可以")' "$(last_sent)"
 check "53.24 a key with such a name in it → held" "$(mk "Key sk-task-runner-$K ok." '[]' sess-53u | jq -c '.cwd="/tmp/task-runner"')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.27 such a name after a hyphen, and a longer one → sent" \
+  "$(mk 'Merged fix-msk-cluster-production-east; msk-cluster-production-falcon is next.' '[]' sess-53w | jq -c '.cwd="/tmp/msk-cluster-production-east"')" 0 "-" \
+  STINGRAY=1 STINGRAY_REDACT_WORDS="msk-cluster,msk-cluster-production-falcon" "${ZEROS[@]}"
+result "53.28 both are masked whole" jq -e '.questions.no_action.instructions.final_text == "Merged fix-<project>; <project> is next."' "$(last_sent)"
+check "53.29 a token in a block that is never closed → sent" "$(mk "$(printf 'All done here.\nAuthorization:\n```\nBearer %s' "$T")" '[]' sess-53x)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.30 without the token" jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains($t) | not' "$(last_sent)"
 check "53.25 a sentence after a code block that follows a header or a field → sent" \
   "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\n要我繼續部署嗎？\npassword:\n```\nx\n```\nThe-build passed today.')" '[]' sess-53v)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.26 both sentences are whole" \

@@ -587,8 +587,8 @@ redact_text() {
     # Before those rules, which took this header and left the key. One with no key
     # after it is only a mention; a long name after that has no digit in it.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
-    s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
+    s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
     tr/\x03/ /;
@@ -611,14 +611,14 @@ redact_text() {
         # other words. One that the user listed is masked.
         my $l = $w =~ /\A[A-Za-z0-9_]/ ? "(?<![A-Za-z0-9_])" : "";
         my $r = $w =~ /[A-Za-z0-9_]\z/ ? "(?![A-Za-z0-9_])" : "";
-        my $q = quotemeta $w; s/$l$q$r/<project>/gi;
+        my $q = quotemeta $w;
+        # A whole key is stepped over: "sk-task-runner-<secret>" in a folder named
+        # task-runner has to reach the scan as it is.
+        s/(sk-[A-Za-z0-9_-]{16,})|$l$q$r/defined $1 ? $1 : "<project>"/gie;
       }
     };
-    # A project named "msk-..." would hold every reply that names it. Not after a
-    # hyphen: "sk-task-runner-<secret>" is a key, also in a folder named task-runner.
-    for my $w (grep { /[A-Za-z0-9]sk-/i } @names) {
-      my $q = quotemeta $w; s/(?<![A-Za-z0-9_-])$q(?![A-Za-z0-9_])/<project>/gi;
-    }
+    # A project named "msk-..." would hold every reply that names it.
+    $mask->(grep { /[A-Za-z0-9]sk-/i } @names);
     # Before the rules that replace a part of a word: "sk-proj-..." in a folder
     # named proj, or a key with a run of hex, was cut in two and its rest sent.
     exit 10 if secret($_);
