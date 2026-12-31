@@ -114,6 +114,13 @@ mutate "cut-splits-char" "L11" \
   ' | perl -0777 -pe '"'"'s/\A[\x80-\xBF]{1,3}//'"'"'' \
   ''
 
+# Mutant 10 — the request body back in curl's arguments, where Windows converts
+# it to the system code page. Nothing else fails on Linux or macOS; case L12.1
+# reads the arguments curl was given.
+mutate "body-in-argv" "L12.1" \
+  '--data-binary @- "$ENDPOINT"' \
+  '-d "$body" "$ENDPOINT"'
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]
