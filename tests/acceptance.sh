@@ -863,6 +863,8 @@ check "50 a key in a tool's name → held" \
 check "51.1 sk-desk-... → held" "$(mk "The key is sk-desk-prod-9f8e7d6c5b4a3210Z" '[]' sess-51a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "51.2 task- right before a key → held" "$(mk "task-sk-abcdefghijklmnop1234" '[]' sess-51b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "51.3 a word after a backslash → sent" "$(mk 'Built release\desk-booking-service-api today.' '[]' sess-51c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "51.4 a key after an escape in quoted JSON → held" "$(mk 'It printed {"msg":"key\uff1ask-abcdefghijklmnop1234"}' '[]' sess-51d)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

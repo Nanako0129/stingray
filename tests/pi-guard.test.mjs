@@ -361,6 +361,7 @@ describe('conservative redaction and UTF-8 limit', () => {
       `${safePrefix} ${['-----BEGIN ', 'RSA PRIVATE KEY-----\nMIIE...'].join('')}`,
       `${safePrefix} ${['sk', 'proj', '1234567890abcdef1234567890'].join('-')}`,
       `${safePrefix} token%3D${['sk', 'abcdefghijklmnop1234'].join('-')}`,
+      `${safePrefix} {"msg":"key\\uff1a${['sk', 'abcdefghijklmnop1234'].join('-')}"}`,
       `${safePrefix} \u001b[31m${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} ${['sk', 'desk', 'prod', '9f8e7d6c5b4a3210'].join('-')}`,
       `${safePrefix} 金鑰：${['sk', 'abcdefghijklmnop1234'].join('-')}`,
