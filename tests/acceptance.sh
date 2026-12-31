@@ -992,6 +992,9 @@ deploy %T%
 ````'
 cred '**client_secret:** %T%'
 cred '| password | %T% |'
+cred 'My API key: %T% ok'
+cred '`Authorization`: %T%'
+cred '{\"Authorization\": \"Token %T%\"}'
 cred 'Authorization: Digest realm="My App", response="%T%"'
 kept() {  # kept <label> <message> <what must still be in it, or the whole>
   : >"$TMP/captured-ZERO"
@@ -1005,12 +1008,31 @@ foo(bar)
 error TS1
 ```
 Now I will push the fix.' 'Now I will push the fix.'
-kept '2 a lone ``` in a sentence' 'A ``` fence is used.
+kept '2 two blocks that open at the end of a line' 'First run: ```sh
+secretcode one
 ```
-secretcode
+Now I will push the fix.
+Next run: ```sh
+secretcode two
 ```
+End.' 'Now I will push the fix.'
+result "57.3 and the blocks are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '10 a Chinese sentence after Token:' '- **Token:** 已改成每3小時換一次，接下來我會推送修正。' '接下來我會推送修正'
+kept '11 a sentence with response= in it' 'It returned Bearer abc123def456 now. I will push the fix once the probe shows response=200 again.' 'I will push the fix'
+kept '13 a block after text, then a longer fence around a shorter one' 'Run this: ```sh
+secretcode one
+```
+````md
+```sh
+x
+```
+secretcode two
+````
+~~~
+secretcode three
+~~~
 Now I will push the fix.' 'Now I will push the fix.'
-result "57.3 and the block is gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+result "57.14 and all are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
 kept '4 a block with CRLF' "$(printf '~~~\r\ncode\r\n~~~\r\nNow I will push the fix.')" 'Now I will push the fix.'
 kept '5 the sentence after a header' 'It sends Authorization: Bearer abc
 
@@ -1018,11 +1040,12 @@ release-2027 is out, tests pass.' 'release-2027 is out'
 check "57.8 a task whose description is a ~~~ block → sent" \
   "$(mk "$NEUTRAL" "$(jq -cn --arg d "$(printf '~~~sh\ndeploy %s\n~~~' "$T")" '[{id:"t",type:"shell",status:"running",description:$d},{id:"u",type:"shell",status:"running",description:"poll shard 1"}]')" sess-57-8)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "57.9 the block is gone, the other task is there" jq -e --arg t "$T" \
-  '.questions.no_action.instructions.background | (contains($t) | not) and contains("poll shard 1")' "$(last_sent)"
+  '.questions.no_action.instructions.background | (contains($t) | not) and contains("(description withheld)") and contains("poll shard 1")' "$(last_sent)"
 # One token a word, not in a loop: 4,000 of them took over 12 s, more than the hook has.
 SECONDS=0
+check "57.12 bearer= 14,000 times → sent" "$(mk "Done. $(printf 'bearer=%.0s' $(seq 1 14000))" '[]' sess-57-12)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "57.6 4,000 words like tokens after bearer → sent" "$(mk "bearer $(printf 'abc123def456 %.0s' $(seq 1 4000))" '[]' sess-57-6)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
-result "57.7 within 6 s" [ "$SECONDS" -le 6 ]
+result "57.7 both within 8 s" [ "$SECONDS" -le 8 ]
 check "56.12 a wrapped token of letters only → sent" "$(mk 'The header was Authorization:
   abcdefghijklmnopqrstuvwx' '[]' sess-56l)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "56.12.1 without the token" jq -e '.questions.no_action.instructions.final_text | contains("abcdefgh") | not' "$(last_sent)"

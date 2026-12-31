@@ -100,20 +100,21 @@ const HARD_SECRET_PATTERNS = Object.freeze([
   /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/@"'`<>]{1,64}:[^\s/@"'`<>]{1,128}@[^\s"'`<>)]+/i,
   /\bAuthorization\s*:\s*(?:Bearer|Basic|Token|ApiKey)\s+\S{6,}/i,
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/,
-  // Any other header value, header parameters, and bearer in any case. The token
-  // has a digit and a letter of its own, so that prose, also Chinese prose with a
-  // number further on, is not one. Every run is bounded, as this blocks Pi's loop.
-  /\bauthorization["'*_\s\\]{0,9}[:=|][\s"'*|`\\]{0,9}(?:(?:bearer|basic|token|apikey|key|negotiate|hawk|digest)[\s:]{1,9})?(?=[A-Za-z._~+/=-]*\d)(?=[\d._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/i,
-  /\bauthorization["'*_\s\\]{0,9}[:=|][\s"'*|`\\]{0,9}(?:digest|hawk|oauth|aws4-hmac-sha256)\s{1,9}[\w-]{1,40}=/i,
-  /\bbearer["'*_\s:=|\\]{1,9}(?=[A-Za-z._~+/=-]*\d)(?=[\d._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{12,}/i,
 ]);
 
 const SUSPICIOUS_ASSIGNMENT_RE =
   /\b[A-Z0-9_]+_(?:KEY|TOKEN|SECRET)\b["']?\s*[:=]|(?:["'])?\b(?:[A-Z0-9_]*_)?(?:api[_-]?key|apikey|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|signing[_-]?key|aws[_-]?secret[_-]?access[_-]?key|session[_-]?token|token|credential|cookie|secret|password|passwd|pwd|dsn|connection[_-]?string|database[_-]?url)\b(?:["'])?\s*[:=]\s*(?:"[^"\n]{6,}"|'[^'\n]{6,}'|[^"'\s,;}\n]{6,})/i;
 
-// The same fields in bold or in a table, where the value has a digit in it.
-const MARKED_FIELD_RE =
-  /(?:token|secret|password|passwd|pwd|credentials?|api[_-]?key)["'*_\s]{0,9}[:=|]["'*\s]{0,9}(?=[^\s"',;}|]*\d)[^\s"',;}|]{6,}/i;
+// Ways of writing a credential that the patterns above do not know. Only the
+// match is removed, once code blocks are gone, since the token may be a name: it
+// has a digit and a letter of its own and is ASCII, so that prose stays, also
+// Chinese prose with a number in it. Every run is bounded, as this blocks Pi's loop.
+const LEFTOVER_CREDENTIALS = Object.freeze([
+  /(?<![A-Za-z0-9])authorization["'*_\\\s]{0,9}[:=|][^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b[^\n]+(?:\n[ \t]{1,40}[\w-]{1,40}=[^\n]*)*/gi,
+  /(?<![A-Za-z0-9])authorization["'*_\\\s]{0,9}[:=|][\s"'*|`\\]{0,9}(?:(?:bearer|basic|token|apikey|key|negotiate)[\s:]{1,9})?(?=[A-Za-z._~+/=-]{0,200}\d)(?=[\d._~+/=-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\b(?:bearer|basic)["'*_\s:=|\\]{1,9}(?=[A-Za-z._~+/=-]{0,200}\d)(?=[\d._~+/=-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/gi,
+  /(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|(?:api|access)[ _-]?key)s?["'*_\\\s]{0,9}[:=|]["'*\s\\]{0,9}(?=[!#-&(-+.-:<-[\]-{}~-]{0,200}?\d)[!#-&(-+.-:<-[\]-{}~-]{6,}/gi,
+]);
 
 const URL_RE =
   /\b(?:https?|ftp|ftps|sftp|ssh|git|ws|wss|file|s3|gs|az|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb|ldap|ldaps):\/\/[\x21-\x7e]+|\bwww\.[\x21-\x7e]+/gi;
@@ -429,6 +430,8 @@ function redactText(rawText, cwd) {
 
   // Strip code blocks (multiline multi-backticks, ~~~, unclosed) and inline code first.
   s = stripFencedCodeBlocks(s);
+  // The name of a field in backticks stays, for LEFTOVER_CREDENTIALS below.
+  s = s.replace(/`([\w-]{0,40}(?:authorization|token|secret|password|key))`(?=\s{0,3}[:=|])/gi, '$1');
   s = stripInlineCode(s);
 
   // Strip markdown block quotes.
@@ -440,7 +443,7 @@ function redactText(rawText, cwd) {
   // Drop lines containing suspicious assignments or filesystem paths/filenames.
   const keptLines = [];
   for (const line of s.split('\n')) {
-    if (SUSPICIOUS_ASSIGNMENT_RE.test(line) || MARKED_FIELD_RE.test(line)) {
+    if (SUSPICIOUS_ASSIGNMENT_RE.test(line)) {
       continue;
     }
     let hasPath = false;
@@ -456,6 +459,9 @@ function redactText(rawText, cwd) {
     keptLines.push(line);
   }
   s = keptLines.join('\n');
+  for (const pattern of LEFTOVER_CREDENTIALS) {
+    s = s.replace(pattern, '<redacted>');
+  }
 
   // Mask private identifiers as in upstream plus email addresses.
   s = s.replace(EMAIL_RE, ' ');

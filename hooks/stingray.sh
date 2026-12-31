@@ -584,19 +584,26 @@ redact_text() {
     # that those rules do not take the sentence after it either.
     tr/\x03/ /;
     # Line by line first, item by item: a ~~~ block, one with a longer fence that
-    # holds a ``` one, and a fence that is only text inside another. Where a block
-    # is never closed, that item is left to the pairs below.
+    # holds a ``` one, and a fence that is only text inside another. A fence may
+    # open at the end of a line of text. Any other ``` on a line could be either end
+    # of a block, and then the item is left to the pairs below, as is what follows a
+    # fence that is never closed.
     $_ = join "", map {
-      my ($t, $out, $c, $len) = ($_, "", "", 0);
+      my ($t, $out, $rest, $c, $len) = ($_, "", "", "", 0);
       for my $line (split /^/m, $t) {
         if ($len) {
-          next unless $line =~ /^ {0,3}(\Q$c\E+)\s*\z/ && length $1 >= $len;
-          $len = 0; $out .= " \x03 \n";
-        } elsif ($line =~ /^\x01? {0,3}(?:(`{3,})[^`]*|(~{3,}).*)\s*\z/) {
-          my $f = $1 // $2; ($c, $len) = (substr($f, 0, 1), length $f);
-        } else { $out .= $line }
+          $rest .= $line;
+          if ($line =~ /^ {0,3}(\Q$c\E+)\s*\z/ && length $1 >= $len) {
+            $len = 0; $out .= " \x03 " . ($line =~ /\n/ ? "\n" : "");
+          } elsif ($c eq "`" && $len == 3 && $line =~ /```/) { $out = undef; last }
+        } elsif ($line =~ /^(\x01? {0,3})(~{3,}).*\s*\z/ || $line =~ /^([^`]*)(`{3,})[^`\s]*\s*\z/) {
+          my ($before, $f) = ($1, $2);
+          $out .= $before if $before =~ /[^\x01 ]/;
+          ($rest, $c, $len) = (substr($line, length $before), substr($f, 0, 1), length $f);
+        } elsif ($line =~ /```/) { $out = undef; last }
+        else { $out .= $line }
       }
-      $len ? $t : $out;
+      defined $out ? $out . ($len ? $rest : "") : $t;
     } split /(?=\n\x02)/;
     s/```(?:(?!\x02).)*?```/ \x03 /gs;     # fenced code blocks (paired, within one item)
     # Before those rules, which took this header and left the key. One with no key
@@ -607,6 +614,7 @@ redact_text() {
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
     s/^\s*>.*$/ /mg;                       # block quotes
+    s/`([\w-]{0,40}(?:authorization|token|secret|password|key))`(?=\s{0,3}[:=|])/$1/gi;   # a name, for the last step
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
     $_ = join "", grep {
@@ -644,16 +652,20 @@ redact_text() {
     # through each time (#36). A token has a digit and a letter, so that "basic
     # authentication" stays, and on another line it has to stand alone there, so
     # that a sentence stays.
-    my $tok = qr/(?=[A-Za-z._~+\/=-]*[0-9])(?=[0-9._~+\/=-]*[A-Za-z])[A-Za-z0-9._~+\/=-]{8,}/;
-    my $val = qr/(?=[^\s"\x27,;}|\x03]*[0-9])[^\s"\x27,;}|\x03]{6,}/;
-    my $gap = qr/[ \t"\x27*_:=|,`{}()\[\]\\]{1,24}/;
-    my $far = qr/[\s"\x27*_:=|,`{}()\[\]\\]{1,24}(?:\x03[\s"\x27`]{1,24}){0,3}/;
-    my $end = qr/(?=[ \t\r"\x27`,;.)}\]]*(?:\n|\z))/;
+    # Every run has a limit, or a repeated "bearer=" takes longer than the hook has.
+    my $tok = qr/(?=[A-Za-z._~+\/=-]{0,200}[0-9])(?=[0-9._~+\/=-]{0,200}[A-Za-z])[A-Za-z0-9._~+\/=-]{8,}/;
+    my $val = qr/(?=[!#-&(-+.-:<-\[\]-{}~-]{0,200}?[0-9])[!#-&(-+.-:<-\[\]-{}~-]{6,}/;   # ASCII but quotes , ; | and \
+    my $gap = qr/[ \t"\x27*_:=|,`{}()\[\]\\]{1,24}+/;
+    my $far = qr/[\s"\x27*_:=|,`{}()\[\]\\]{1,24}+(?:\x03[\s"\x27`]{1,24}+){0,3}/;
+    my $end = qr/(?=[ \t\r"\x27`,;.)}\]]{0,24}(?:\n|\z))/;
+    my $sep = qr/["\x27*_\\\s]{0,9}[:=|]/;
     my $who = qr/\b(?:bearer|basic|digest|negotiate|apikey|hawk)\b/i;
-    my $name = qr/(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credentials?|api[_-]?key)["\x27*\s]{0,9}[:=|]/i;
-    s/(\bauthorization["\x27*\s]{0,9}[:=|][^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)[^\n\x02\x03]+/$1 <redacted>/gi;
-    s/(<redacted>)[^\n\x02\x03]*?\b(?:nonce|response|signature|cnonce|mac|oauth_\w+)=[^\n\x02\x03]+/$1/gi;
-    s/((?:<redacted>|$who|\bauthorization["\x27*\s]{0,9}[:=|])(?:$gap(?:token|key|$who)\b)?)(?:($gap)$tok|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
+    my $auth = qr/(?<![A-Za-z0-9])authorization$sep/i;
+    my $name = qr/(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|(?:api|access)[ _-]?key)s?$sep/i;
+    my $pair = qr/[ \t,]{0,9}(?:\r?\n[ \t]{1,40})?[\w-]{1,40}=(?:"[^"\n\x02\x03]*"|[^\s,"\x02\x03]+)/;
+    s/($auth[^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)[^\n\x02\x03]+/$1 <redacted>/gi;
+    s/(<redacted>)(?=[^\x02\x03]{0,400}?\b(?:nonce|response|signature|cnonce|mac|oauth_\w+)=)(?:[^"=\n\x02\x03]{0,60}")?$pair+/$1/gi;
+    s/((?:<redacted>|$who|$auth)(?:$gap(?:token|key|$who)\b)?)(?:($gap)$tok|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     s/($name)(?:($gap?)$val|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     tr/\x03/ /;
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
