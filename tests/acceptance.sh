@@ -766,6 +766,12 @@ touch -t 202601010000 "$TMP/state/toast-sess-41"
 check "41 key rejected, stale toast file → pass" "$(mk "$NEUTRAL" '[]' sess-41)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
 result "41.1 the user is told on stdout" said "rejected the API key"
 
+# 42. A reply that redaction leaves with nothing but space, the full-width one
+#     included, is not asked about.
+: >"$TMP/captured-ZERO"
+check "42 only spaces left after redaction → pass" "$(mk "$(printf '`code`　 \n\t　')" '[]' sess-42)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "42.1 no request was made" [ ! -s "$TMP/captured-ZERO" ]
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]
