@@ -588,6 +588,11 @@ fi
 bg_text=$(printf '%s' "$bg_text" | redact_text \
   | perl -0777 -pe 's/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' \
   | tr '\n' ' ' | tr -d '\001')
+# A scheduled prompt has no length limit and this text goes into up to three
+# questions. The body goes to curl as one config line, whose length some versions
+# are said to limit (not measured; 1.3 MB passed on 8.7.1). Cut after redaction,
+# like the message.
+bg_text=$(printf '%s' "$bg_text" | head -c 6000)
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
@@ -660,20 +665,29 @@ esac
 
 out=$(mktemp) || exit 0
 trap 'rm -f "$out"' EXIT
-# The body goes to curl on stdin, not as an argument. Windows converts a native
-# program's arguments to the system code page, so under Git Bash with code page
-# 950 the endpoint received Big5 and answered HTTP 400 to every request, English
-# replies included: questions.json is Traditional Chinese and is in each body
-# (issues #26 and #29). printf rather than <<<, which would append a newline.
-#
+# The key and the body reach curl as config lines on stdin, never as arguments.
+# Any process on the machine can read a running program's arguments, and the key
+# was among them for as long as each request took. Windows also converts a native
+# program's arguments to the system code page: under Git Bash with code page 950
+# the endpoint received Big5 and answered HTTP 400 to every request, English
+# replies included, because questions.json is Traditional Chinese and is in each
+# body (issues #26 and #29). Inside the quotes of a curl config line only \ and "
+# need escaping; the body is one line of JSON, with every control character
+# already escaped.
+config_line() {  # config_line <text before the value>; value on stdin, as one line
+  LC_ALL=C sed -e 's/[\\"]/\\&/g' -e "s/^/$1/" -e 's/$/"/'
+}
+KEY=${KEY//[$'\r\n']/}
+
 # hooks.json gives the whole hook 10 seconds. After a slow handoff scan the full
 # STINGRAY_TIMEOUT would run past that, and a killed hook reports nothing, so
 # whatever was spent beyond 2 seconds comes off the request's limit.
 curl_max=$TIMEOUT
 [ "$SECONDS" -gt 2 ] && curl_max=$(awk -v t="$TIMEOUT" -v s="$SECONDS" 'BEGIN { r = t + 2 - s; print (r < 1 ? 1 : r) }')
-meta=$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$curl_max" \
-  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
-  --data-binary @- "$ENDPOINT" 2>/dev/null) || {
+meta=$({ printf '%s\n' "$KEY" | config_line 'header = "Authorization: Bearer '
+  printf '%s\n' "$body" | config_line 'data-binary = "'
+} | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$curl_max" \
+  -K - -H 'content-type: application/json' "$ENDPOINT" 2>/dev/null) || {
     echo "(stingray: unavailable — network/timeout)" >&2; exit 0; }
 code=${meta%% *}; secs=${meta#* }
 [ "$code" = "200" ] || { echo "(stingray: unavailable — HTTP $code)" >&2; exit 0; }

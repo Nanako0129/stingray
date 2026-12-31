@@ -255,7 +255,7 @@ CI runs on Linux and macOS only. On Windows, Git Bash users have run it, but not
 Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2, shape 3's promise and correspondence judgements, and the language check.
 
 1. Obtain a key at <https://typesafe.ai>.
-2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes.
+2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes. The hook hands the key to `curl` on stdin, so it never appears in the process list.
 
 **Without an API key, stingray does nothing.** It outputs `(stingray: unavailable — no key; Jev checks skipped)` once per session rather than failing silently.
 
@@ -302,7 +302,7 @@ User prompts sent to Claude are never transmitted. Tool arguments, file contents
 
 Redaction strips fenced code, block quotes, inline code spans, and URLs. It drops any line containing absolute paths, relative paths, or filenames, and masks commit SHAs, issue numbers, and project names. Project names are derived dynamically from the local working directory and git remote URL. Mentioned sibling projects cannot be inferred automatically; list them in `STINGRAY_REDACT_WORDS` if masking is required.
 
-Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
+The background list is cut to its first 6,000 bytes. Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
 
 Before transmission, outbound bytes pass through two credential checks:
 1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`.

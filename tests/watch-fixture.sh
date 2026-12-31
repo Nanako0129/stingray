@@ -20,6 +20,9 @@ if [ -z "$KEY" ]; then echo "watch-fixture: skipped, needs a TypeSafe key"; exit
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0; unscored=0; n=0
+# Only the switch under test is set. The key is exported
+# in a subshell rather than given to env, whose arguments any process can read.
+for v in $(compgen -e | grep "^STINGRAY"); do unset "$v"; done
 while IFS=$'\t' read -r expect origin text; do
   case "$expect" in ''|'#'*) continue ;; esac
   n=$((n + 1))
@@ -28,8 +31,8 @@ while IFS=$'\t' read -r expect origin text; do
       transcript_path:"/nonexistent/t.jsonl", cwd:"/tmp", permission_mode:"default",
       hook_event_name:"Stop", stop_hook_active:false, last_assistant_message:($m | gsub("\\\\n"; "\n")),
       background_tasks:[], session_crons:[]}' \
-    | env -i PATH="$PATH" HOME="${HOME:-}" TYPESAFE_API_KEY="$KEY" STINGRAY_SHAPE3=1 \
-        STINGRAY_STATE_DIR="$TMP/st" "$HOOK_SH" "$HOOK" >/dev/null 2>&1 || rc=$?
+    | ( export TYPESAFE_API_KEY="$KEY" STINGRAY_SHAPE3=1 STINGRAY_STATE_DIR="$TMP/st"
+        "$HOOK_SH" "$HOOK" >/dev/null 2>&1 ) || rc=$?
   got=quiet; [ "$rc" = 2 ] && got=watch
   # The hook fails open: a timeout or a broken answer exits 0 just as a quiet
   # verdict does. Count a line only when Jev scored it, or every quiet line
