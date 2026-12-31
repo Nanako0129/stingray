@@ -858,6 +858,12 @@ check "49.3 kiosk, whisk and basilisk → sent" "$(mk "Merged kiosk-mode-configu
 check "50 a key in a tool's name → held" \
   "$(mk "$NEUTRAL" '[]' sess-50 | jq -c --arg t "$TMP/tool-key.jsonl" '.transcript_path=$t')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 
+# 51. A key with one of the words inside it is still a key, and plain text is not
+#     read as JSON: the backslash below is a path separator, not an escape.
+check "51.1 sk-desk-... → held" "$(mk "The key is sk-desk-prod-9f8e7d6c5b4a3210Z" '[]' sess-51a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "51.2 task- right before a key → held" "$(mk "task-sk-abcdefghijklmnop1234" '[]' sess-51b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "51.3 a word after a backslash → sent" "$(mk 'Built release\desk-booking-service-api today.' '[]' sess-51c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

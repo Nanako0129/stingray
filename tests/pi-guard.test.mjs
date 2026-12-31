@@ -15,6 +15,7 @@ import {
   createJudgeForTest,
   judge,
   prepare,
+  containsHardSecret,
 } from '../plugin-pi/guard.mjs';
 
 const FAKE_RUNTIME_KEY = 'ts_unit_test_runtime_key_k9m2p7q4w8z3';
@@ -333,6 +334,12 @@ describe('conservative redaction and UTF-8 limit', () => {
     assert.equal(ft2.includes('\uFFFD'), false, 'must not contain broken UTF-8 replacement chars');
   });
 
+  it('does not take ordinary identifiers for keys', () => {
+    for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', 'SK-INVOICE-2026-000123-A']) {
+      assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
+    }
+  });
+
   it('skips unsafe payloads containing ASIA/AKIA/AWS_SECRET_ACCESS_KEY/JWT/Slack/GCP/DB URIs/PEM/sk-/GitHub tokens', () => {
     const safePrefix = '我已經完成檢查並整理好結果，請查看以下摘要：';
     const unsafeSamples = [
@@ -355,6 +362,7 @@ describe('conservative redaction and UTF-8 limit', () => {
       `${safePrefix} ${['sk', 'proj', '1234567890abcdef1234567890'].join('-')}`,
       `${safePrefix} token%3D${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} \u001b[31m${['sk', 'abcdefghijklmnop1234'].join('-')}`,
+      `${safePrefix} ${['sk', 'desk', 'prod', '9f8e7d6c5b4a3210'].join('-')}`,
       `${safePrefix} 金鑰：${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} ${['ghp', '1234567890abcdefghijklmnopqrstuvwx'].join('_')}`,
       `${safePrefix} ${['github_pat', '11ABCDEFG0123456789', 'abcdefghijklmnop'].join('_')}`,

@@ -546,15 +546,23 @@ done
 # "task-..." held every turn that named such a branch. The words are listed, not
 # what may come before a key: in JSON that can be the last letter of an escape
 # (\n, \uff1a), of a color code or of %3D, and each case missed is a key sent.
-# Those are blanked first, so none of them can be read as part of a word.
+# Those are blanked first, so none of them can be read as part of a word. The
+# escapes of JSON only in the finished request (second argument): in plain text a
+# backslash is a backslash. Nothing else is altered, since a key may itself
+# contain "desk-"; each sk- is looked at where it stands.
 SECRET_SUB='
   sub secret {
-    my $t = shift;
+    my ($t, $json) = @_;
     return 1 if $t =~ /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-    $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*[A-Za-z]/ /gi;
-    $t =~ s/\\u[0-9a-f]{4}|\\.|%[0-9a-f]{2}/ /gi;
-    $t =~ s/(?:ta|di|ri|de|ma|fla|ca|ba|kio|whi|bri|fri|du|hu|tu|mu|ru|basili|asteri|obeli|tamari|(?<![a-z])a)sk-/ /gi;
-    return $t =~ /sk-[A-Za-z0-9_-]{16,}/;
+    $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*(?!sk-)[A-Za-z]/ /gi;
+    $t =~ s/\\u[0-9a-f]{4}|\\./ /gi if $json;
+    $t =~ s/%[0-9a-f]{2}/ /gi;
+    while ($t =~ /sk-[A-Za-z0-9_-]{16,}/g) {
+      my $at = $-[0]; my $from = $at > 8 ? $at - 8 : 0;
+      return 1 unless substr($t, $from, $at - $from) =~ /(?:ta|di|ri|de|ma|fla|ca|ba|kio|whi|bri|fri|du|hu|tu|mu|ru|basili|asteri|obeli|tamari|(?<![a-z])a)\z/i;
+      pos($t) = $at + 3;
+    }
+    return 0;
   }
 '
 redact_text() {
@@ -766,7 +774,7 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 #
 # perl answers 10 for a secret and 11 for none. Anything else means that nothing
 # was scanned, and then nothing is sent.
-printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_) ? 10 : 11)' 2>/dev/null
+printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_, 1) ? 10 : 11)' 2>/dev/null
 scanned=$?
 [ "$scanned" = 11 ] || redact_failed "$scanned"
 
