@@ -48,7 +48,7 @@ check() {
   local err rc
   err="$TMP/err.$$"
   ( export STINGRAY_STATE_DIR="$TMP/state"; for kv in "$@"; do export "${kv?}"; done
-    printf '%s' "$stdin" | "$HOOK_SH" "$HOOK" >/dev/null 2>"$err" )
+    printf '%s' "$stdin" | "$HOOK_SH" "$HOOK" >"$TMP/stdout" 2>"$err" )
   rc=$?
   local ok=1
   [ "$rc" = "$want" ] || ok=0
@@ -62,10 +62,14 @@ check() {
   fi
 }
 
+# The last request the ZERO stub received, as a file name. Not <(tail ...): bash
+# 3.2, the one macOS ships, closes that before a function that runs a pipe reads it.
+last_sent() { tail -n 1 "$TMP/captured-ZERO" >"$TMP/last-sent" 2>/dev/null; printf '%s' "$TMP/last-sent"; }
 # The same for a case that is not one call of the hook. result <name> <command...>:
 # passes when the command succeeds.
 result() {
   local name="$1"; shift
+  [ -z "${ACCEPT_ONLY:-}" ] || printf '%s' "$name" | grep -qE "^($ACCEPT_ONLY)" || return 0
   if "$@" >/dev/null 2>&1; then pass=$((pass+1)); printf '  ok    %s\n' "$name"
   else fail=$((fail+1)); printf '  FAIL  %s\n' "$name"; fi
 }
@@ -87,7 +91,7 @@ start_stub() {  # start_stub <mode> <name> [scores]; sets <name>_PORT
   local pf="$TMP/port-$2"
   python3 "$HERE/stub_server.py" "$1" "$pf" "$TMP/captured-$2" ${3:+"$3"} &
   STUB_PIDS="${STUB_PIDS:-} $!"
-  for _ in $(seq 1 50); do [ -s "$pf" ] && break; sleep 0.1; done
+  for _ in $(seq 1 250); do [ -s "$pf" ] && break; sleep 0.02; done
   [ -s "$pf" ] || { echo "acceptance: the $1 stub did not start" >&2; exit 2; }
   eval "$2_PORT=\$(cat "$pf")"
 }
@@ -118,8 +122,9 @@ check "3  no key + shape 3 positive → pass, marker shown" "$(mk "$WATCH_PLAIN"
 
 # 4. Same case again, same session: the marker is printed once per session, not
 #    once per turn. Depends on case 3 having run against this state dir.
-check "4  no key again → silent, still passes" "$(mk "$WATCH_PLAIN" '[]')" 0 "-" \
+check "4  no key again → still passes, said only once" "$(mk "$WATCH_PLAIN" '[]')" 0 "no key" \
   STINGRAY_SHADOW=1 TYPESAFE_API_KEY= HOME="$TMP/nohome"
+result "4.1 not told twice" [ ! -s "$TMP/stdout" ]
 
 # 5. Active plus shape 3's own flag: this is the only configuration that blocks.
 check "5  active + SHAPE3 flag → block" "$(mk "$WATCH_PLAIN" '[]' sess-block-5)" 2 "nothing is running" \
@@ -467,7 +472,7 @@ check "L09 Japanese reply → asked" \
 #     marker is expected — the language question is wanted and has no key.
 check "L10 LANG alone leaves shape 3 off → pass" "$(mk "$WATCH_PLAIN" '[]' sess-L10)" 0 "no key" \
   STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${OFFLINE[@]}"
-if jq -e 'select(.session=="sess-L10")' "$TMP/state/decisions.jsonl" >/dev/null 2>&1; then
+if jq -e 'select(.session=="sess-L10" and .shape!="unavailable")' "$TMP/state/decisions.jsonl" >/dev/null 2>&1; then
   fail=$((fail+1)); printf '  FAIL  L10.1 shape 3 recorded a decision with only LANG on\n'
 else
   pass=$((pass+1)); printf '  ok    L10.1 nothing recorded for shape 3\n'
@@ -565,15 +570,16 @@ check "22.2 plain HTTP to another host → refused" "$(mk "$NEUTRAL" '[]' sess-2
 check "22.3 5 KB reply → sent" "$(mk "$(printf 'word %.0s' $(seq 1 1000)) end." '[]' sess-22c)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "22.4 cut to 2,400 bytes" \
-  jq -e '.questions.no_action.instructions.final_text | utf8bytelength | . > 2300 and . <= 2400' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.final_text | utf8bytelength | . > 2300 and . <= 2400' "$(last_sent)"
 
 # 23. A score outside [0,1] is no answer, for shape 3 and the language as well
-#     as for shapes 1 and 2 (network.sh B3): 2 clears every threshold.
+#     as for shapes 1 and 2 (network.sh B3): 2 clears every threshold. The other
+#     questions are answered, so the check on the whole answer lets it through.
 start_stub scores CLAIM2 watch_claim=2; start_stub scores LANG2 wrong_language=2
 check "23.1 watch_claim 2 → pass" "$(mk "$WATCH_PLAIN" '[]' sess-23a)" 0 "-" \
-  STINGRAY_SHAPE3=1 "${JEV[@]}" "$(to "$CLAIM2_PORT")"
+  STINGRAY=1 STINGRAY_SHAPE3=1 "${JEV[@]}" "$(to "$CLAIM2_PORT")"
 check "23.2 wrong_language 2 → pass" "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-23b)" 0 "-" \
-  STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${JEV[@]}" "$(to "$LANG2_PORT")"
+  STINGRAY=1 STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${JEV[@]}" "$(to "$LANG2_PORT")"
 
 # 24. Which handoffs are still waiting, and what counts as running.
 { ho_send toolu_A win-94 "$HO_CROSS"; ho_reply win-94; ho_send toolu_B win-94 "$HO_CROSS"; } >"$TMP/ho-again.jsonl"
@@ -592,7 +598,7 @@ check "24.4 only a completed task → block" \
 
 # 25. A block that cannot be counted is not made: nothing would bound the run.
 mkdir -p "$TMP/state/blocks-sess-25/x"
-check "25 unwritable block counter → pass" "$(mk "$WATCH_PLAIN" '[]' sess-25)" 0 "-" \
+check "25 unwritable block counter → pass" "$(mk "$WATCH_PLAIN" '[]' sess-25)" 0 "cannot write" \
   STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
 
 # 26. The key file. Every other case passes the key in a variable, which almost
@@ -617,7 +623,7 @@ result "27.1 same qset_hash as the first" \
 check "28 transcript with an earlier turn → sent" \
   "$(mk "$NEUTRAL" '[]' sess-28 | jq -c --arg t "$TMP/two-turns.jsonl" '.transcript_path=$t')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "28.1 only this turn's tools are listed" \
-  jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' "$(last_sent)"
 
 # 29. The project's language, from a subdirectory. cwd is where the session has
 #     cd'd to; CLAUDE_PROJECT_DIR is where it started and where settings are read.
@@ -627,7 +633,7 @@ check "29 language set in the project, cwd in a subdirectory → asked" \
   "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-29 | jq -c --arg c "$TMP/langproj/src" '.cwd=$c')" 0 "-" \
   STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$TMP/cfg-en" CLAUDE_PROJECT_DIR="$TMP/langproj" "${ZEROS[@]}"
 result "29.1 asked about the project's language, not the user's" \
-  jq -e '.questions.wrong_language.instructions.language | contains("zh-TW")' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.wrong_language.instructions.language | contains("zh-TW")' "$(last_sent)"
 
 # 30. The secret scan and words that end in "sk". The second message puts a key
 #     right after a line break, which the scan sees as the letter n.
@@ -661,21 +667,21 @@ check "32.2 one item names a file → sent" \
   "$(mk "$NEUTRAL" '[{"id":"b","type":"shell","status":"running","description":"Run tests/acceptance.sh"},{"id":"a","type":"agent","status":"running","description":"Fresh verifier"}]' sess-32b)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.3 the other item still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' "$(last_sent)"
 check "32.6 a description that begins with > → sent" \
   "$(mk "$NEUTRAL" '[{"id":"a","type":"shell","status":"running","description":"> 90% coverage watch"},{"id":"b","type":"shell","status":"running","description":"Build"}]' sess-32f)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.7 the whole list, as written" \
-  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' "$(last_sent)"
 { ho_send toolu_A win-check "$HO_CROSS"; ho_send toolu_B "fix stingray.sh now" "$HO_CROSS"; } >"$TMP/ho-names.jsonl"
 check "32.8 one handoff names a file → sent" "$(ho_mk "$TMP/ho-names.jsonl" sess-32h)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "32.9 the other handoff still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' "$(last_sent)"
 git init -q "$TMP/checkout2" && git -C "$TMP/checkout2" remote add origin https://example.invalid/me/secretproduct.git
 check "32.4 session moved out of its project → sent" "$(mk "Done with secretproduct, all tests pass." '[]' sess-32d)" 0 "-" \
   STINGRAY=1 CLAUDE_PROJECT_DIR="$TMP/checkout2" "${ZEROS[@]}"
 result "32.5 the project's repository name is still masked" \
-  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' "$(last_sent)"
 
 # 33. A long scheduled prompt does not use up the hook's 10 seconds. 20 KB took
 #     bash 3.2 about a minute.
@@ -684,7 +690,84 @@ t33=$SECONDS
 check "33 20 KB scheduled prompt → sent" "$LONG_CRON" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "33.1 in under 5 seconds" [ $((SECONDS - t33)) -lt 5 ]
 result "33.2 the background sent is cut to 6,000 bytes" \
-  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' "$(last_sent)"
+
+# 34. Not judging is said where the user sees it: a systemMessage on stdout, once
+#     per session and cause, and a record in decisions.jsonl every time.
+said() { jq -e --arg w "$1" '.systemMessage | startswith("stingray: ") and contains($w)' "$TMP/stdout"; }
+silent() { [ ! -s "$TMP/stdout" ]; }
+start_stub 401 REJECT
+check "34.1 key rejected → pass" "$(mk "$NEUTRAL" '[]' sess-34)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "34.2 the user is told" said "rejected the API key (HTTP 401)"
+check "34.3 again in the same session → pass" "$(mk "$NEUTRAL" '[]' sess-34)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "34.4 not told twice" silent
+result "34.5 recorded both times, with the reason" \
+  jq -se 'map(select(.session=="sess-34" and .shape=="unavailable" and .reason=="key")) | length == 2' "$TMP/state/decisions.jsonl"
+check "34.6 a turn judged and passed → pass" "$(mk "$NEUTRAL" '[]' sess-34g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "34.7 says nothing" silent
+
+# 35. The toast mod's file takes the message instead, when it is there.
+touch "$TMP/state/toast-sess-35"
+check "35 key rejected, toast mod waiting → pass" "$(mk "$NEUTRAL" '[]' sess-35)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "35.1 nothing on stdout" silent
+result "35.2 the sentence is in the file" grep -q "rejected the API key" "$TMP/state/toast-sess-35"
+
+# 36. An answer that cannot be used, with the switches the README installs with.
+#     It used to leave no trace: no marker, no record.
+start_stub badscore BAD
+check "36.1 unusable answer, SHAPE3 + LANG → pass" "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-36a)" 0 "malformed response" \
+  STINGRAY_SHAPE3=1 STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${JEV[@]}" "$(to "$BAD_PORT")"
+result "36.2 the user is told" said "cannot be read"
+start_stub scores HALF no_action=2,broken_promise=0.6
+check "36.3 one score missing, the other over the threshold → block" "$(mk "$NEUTRAL" '[]' sess-36b)" 2 "declared an action" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$HALF_PORT")"
+
+# 37. A state directory that cannot be written: said, and nothing is sent.
+mkdir -p "$TMP/readonly"; chmod 500 "$TMP/readonly"; : >"$TMP/captured-ZERO"
+check "37 unwritable state directory → pass" "$(mk "$NEUTRAL" '[]' "sess-37-$$")" 0 "cannot write" \
+  STINGRAY_STATE_DIR="$TMP/readonly" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
+result "37.1 the user is told" said "cannot write in its state directory"
+result "37.2 no request was made" [ ! -s "$TMP/captured-ZERO" ]
+chmod 700 "$TMP/readonly"
+
+# 38. A missing tool. Only jq used to be checked; without perl the redacted text
+#     came out empty and every turn passed as "nothing left to judge".
+mkdir -p "$TMP/noperl"
+for c in bash jq curl awk cat date mkdir dirname find rm; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
+check "38 no perl → pass" "$(mk "$NEUTRAL" '[]' sess-38)" 0 "perl not found" \
+  PATH="$TMP/noperl" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
+result "38.1 the user is told" said "perl is not installed"
+
+# 39. Two things to say in one run are one JSON object, and a message a block
+#     kept from being shown is not marked as told.
+{ ho_send toolu_H1 win-94 "$HO_CROSS"; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"SendMessage"'; } >"$TMP/ho-broken3.jsonl"
+check "39 scan failed and key rejected → pass" "$(ho_mk "$TMP/ho-broken3.jsonl" sess-39)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "39.1 both said in one object" \
+  jq -se 'length == 1 and (.[0].systemMessage | contains("handoffs") and contains("rejected"))' "$TMP/stdout"
+check "39.2 one score missing, the other blocks → block" "$(mk "$NEUTRAL" '[]' sess-39b)" 2 "declared an action" \
+  STINGRAY=1 "${JEV[@]}" "$(to "$HALF_PORT")"
+result "39.3 nothing on stdout beside a block" silent
+start_stub scores HALFPASS no_action=2
+check "39.4 the next turn passes → pass" "$(mk "$NEUTRAL" '[]' sess-39b)" 0 "-" STINGRAY=1 "${JEV[@]}" "$(to "$HALFPASS_PORT")"
+result "39.5 and says what the block held back" said "left some questions unanswered"
+
+# 40. More that used to be silent: a questions.json that is not JSON, and a turn
+#     with nothing to judge, which has nothing to report either.
+echo '{broken' >"$TMP/bad-questions.json"
+check "40.1 questions.json is not JSON → pass" "$(mk "$NEUTRAL" '[]' sess-40a)" 0 "questions.json cannot be read" \
+  STINGRAY=1 STINGRAY_QUESTIONS="$TMP/bad-questions.json" "${ZEROS[@]}"
+result "40.2 the user is told" said "questions.json cannot be read"
+chmod 500 "$TMP/readonly"
+check "40.3 nothing to judge, state directory unwritable → pass" "$(mk "" '[]' sess-40b)" 0 "-" \
+  STINGRAY_STATE_DIR="$TMP/readonly" STINGRAY=1 "${ZEROS[@]}"
+result "40.4 says nothing" silent
+chmod 700 "$TMP/readonly"
+result "40.5 the missing perl of case 38 is on record" jq -se 'any(.[]; .reason == "no-perl")' "$TMP/state/decisions.jsonl"
+
+# 41. A toast file left by a mod that no longer runs must not swallow messages.
+touch -t 202601010000 "$TMP/state/toast-sess-41"
+check "41 key rejected, stale toast file → pass" "$(mk "$NEUTRAL" '[]' sess-41)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
+result "41.1 the user is told on stdout" said "rejected the API key"
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

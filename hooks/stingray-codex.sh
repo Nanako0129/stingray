@@ -5,8 +5,7 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 command -v jq >/dev/null 2>&1 || {
-  echo "(stingray: unavailable — jq not found)" >&2
-  exit 0
+  exec /bin/bash "$HERE/stingray.sh"   # it says so where the user sees it
 }
 
 input=$(cat)

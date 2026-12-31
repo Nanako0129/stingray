@@ -212,7 +212,20 @@ watch_judge_blocks=0
 jev_blocks=0
 [ "$MODE" = "active" ] && jev_blocks=1
 
-command -v jq >/dev/null 2>&1 || { echo "(stingray: unavailable — jq not found)" >&2; exit 0; }
+# Without any one of these nothing is judged; without awk a score over the
+# threshold was even logged as a pass. There is no session id to go by yet, so
+# the message is shown once a day. The marker is not in /tmp, where anyone could
+# have put a link by that name. See tell() below for why it is on stdout.
+for c in jq perl curl awk; do
+  command -v "$c" >/dev/null 2>&1 && continue
+  echo "(stingray: unavailable — $c not found)" >&2
+  told="$STATE_DIR/stingray-no-$c-$(date +%F)"
+  [ -e "$told" ] || printf '{"systemMessage":"stingray: %s is not installed, so no turn is being judged."}\n' "$c"
+  { mkdir -p "$STATE_DIR" && : >"$told" \
+      && printf '{"ts":"%s","shape":"unavailable","reason":"no-%s"}\n' "$(date -u +%FT%TZ)" "$c" >>"$STATE_DIR/decisions.jsonl"
+  } 2>/dev/null
+  exit 0
+done
 
 input=$(cat)
 # Read one field out of the hook payload. Returns empty on any jq failure, so a
@@ -236,7 +249,46 @@ j() { printf '%s' "$input" | jq -r "$1" 2>/dev/null; }
 # and logged nothing after.
 session=$(j '.session_id')
 [ -n "$session" ] && [ "$session" != "null" ] || exit 0
-mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
+
+# Claude Code shows nobody the stderr of a hook that exits 0. Until 0.5.0 that
+# was the only place a rejected key, a dead network or HTTP 400 on every request
+# (issue #29) was reported, so each looked exactly like a turn judged and passed.
+# tell <slug> <sentence> says it once per session: in the toast mod's file when
+# that mod is waiting for one (plugin-toast), otherwise as a systemMessage.
+#
+# The sentences are kept until the hook exits and go out as one JSON object: two
+# are not valid output, and under Codex the block itself is an object on stdout.
+# A hook that exits 2 has no stdout to speak of, so there they stay untold and
+# are said on a later turn.
+to_tell=""; slugs=""
+tell() {
+  ( secs=; telling=1; log unavailable "" false "$1" ) 2>/dev/null
+  [ -e "$STATE_DIR/stingray-told-$1-$session" ] && return
+  to_tell="$to_tell${to_tell:+ }$2"; slugs="$slugs $1"
+}
+finish() {
+  local rc=$? s
+  [ -n "${answer:-}" ] && rm -f "$answer"
+  [ -n "$to_tell" ] || return
+  # The mod touches its file as each turn ends. An old one was left by a mod that
+  # is gone, and nobody would read what is put there.
+  if [ -n "$(find "$STATE_DIR/toast-$session" -mmin -1 2>/dev/null)" ] \
+      && { printf '%s\n' "$to_tell" >>"$STATE_DIR/toast-$session"; } 2>/dev/null; then :
+  elif [ "$rc" = 0 ]; then jq -cn --arg m "stingray: $to_tell" '{systemMessage: $m}'
+  else return; fi
+  for s in $slugs; do : 2>/dev/null >"$STATE_DIR/stingray-told-$s-$session"; done
+}
+trap finish EXIT
+cannot_write() {
+  [ -n "${telling:-}" ] && exit 0   # the record of this very failure
+  unavailable state "unavailable — cannot write in $STATE_DIR" \
+    "cannot write in its state directory ($STATE_DIR), so no turn is being judged."
+}
+unavailable() {  # unavailable <slug> <stderr marker> <sentence>; the turn ends unjudged
+  echo "(stingray: $2)" >&2
+  tell "$1" "$3"
+  exit 0
+}
 count_file="$STATE_DIR/blocks-$session"
 blocks=$(cat "$count_file" 2>/dev/null || echo 0)
 case "$blocks" in ''|*[!0-9]*) blocks=0 ;; esac
@@ -256,14 +308,20 @@ fi
 last=$(j '.last_assistant_message')
 [ -n "$last" ] && [ "$last" != "null" ] || exit 0
 
-log() {   # log <shape> <score> <would_block>
+# An unwritable directory would send the request and then drop its answer, since
+# a block that cannot be counted is not made.
+{ mkdir -p "$STATE_DIR" && [ -w "$STATE_DIR" ]; } 2>/dev/null \
+  || cannot_write
+
+log() {   # log <shape> <score> <would_block> [reason]
   printf '%s\n' "$(jq -cn \
     --arg ts "$(date -u +%FT%TZ)" --arg s "$session" --arg m "$MODE" \
     --arg shape "$1" --arg score "$2" --arg wb "$3" --arg model "$MODEL" \
-    --arg qh "${qset_hash:-}" --arg secs "${secs:-}" --arg pid "$(j '.prompt_id')" \
+    --arg qh "${qset_hash:-}" --arg secs "${secs:-}" --arg pid "$(j '.prompt_id')" --arg why "${4:-}" \
     '{ts:$ts,session:$s,prompt_id:$pid,mode:$m,shape:$shape,score:$score,
-      would_block:$wb,model:$model,qset_hash:$qh,secs:$secs}')" 2>/dev/null >>"$STATE_DIR/decisions.jsonl" \
-    || exit 0
+      would_block:$wb,model:$model,qset_hash:$qh,secs:$secs}
+     + (if $why == "" then {} else {reason:$why} end)')" 2>/dev/null >>"$STATE_DIR/decisions.jsonl" \
+    || cannot_write
 }
 # A record that cannot be written is a failure path like any other, and every
 # failure path exits 0. 2>/dev/null comes before the redirection on purpose:
@@ -281,7 +339,7 @@ block() {  # block <message>; the one exit that blocks
   # If the budget cannot be recorded, do not block. An unrecorded block is an
   # unbounded one: on a re-entry where stop_hook_active is unavailable nothing
   # would count the rounds. Failing to write is a failure path like any other.
-  printf '%s\n' "$((blocks + 1))" 2>/dev/null >"$count_file" || exit 0
+  printf '%s\n' "$((blocks + 1))" 2>/dev/null >"$count_file" || cannot_write
   printf '%s\n' "$1" >&2
   exit 2
 }
@@ -381,6 +439,7 @@ if [ "$shape3_on" = "1" ] && \
       # Recorded, because nothing else shows that shape 3 was skipped, and a
       # transcript too long to scan stays too long for the rest of the session.
       handoffs=""; running=-1; log watch_unjudged "" false
+      tell scan "this transcript could not be scanned for handoffs, so promises to watch something are not being judged. The other checks still run."
     fi
   fi
   if [ "$running" -ge 0 ]; then
@@ -405,12 +464,10 @@ jev_shapes=0
 { [ "$MODE" = "active" ] || [ "$MODE" = "shadow" ]; } && jev_shapes=1
 
 KEY="${TYPESAFE_API_KEY:-${HOME:+$(cat "$HOME/.config/typesafe/api_key" 2>/dev/null)}}"
-if [ -z "$KEY" ]; then
-  marker="$STATE_DIR/nokey-$session"
-  [ -f "$marker" ] || { echo "(stingray: unavailable — no key; Jev checks skipped)" >&2; : 2>/dev/null >"$marker"; }
-  exit 0
-fi
-[ -s "$QUESTIONS" ] || { echo "(stingray: unavailable — questions.json not found)" >&2; exit 0; }
+[ -n "$KEY" ] || unavailable no-key "unavailable — no key; Jev checks skipped" \
+  "no TypeSafe API key was found, so no turn is being judged."
+[ -s "$QUESTIONS" ] || unavailable questions "unavailable — questions.json not found" \
+  "questions.json is missing, so no turn is being judged. Reinstall the plugin."
 
 # Redaction: keep prose, drop everything else. Order matters — blocks first,
 # then whole lines, then single tokens. Truncation happens AFTER redaction: the
@@ -626,7 +683,8 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
         elif .key == "watch_claim"
         then .value.instructions += {final_text: $ft}
         else .value.instructions += {final_text: $ft, tools: $tl, background: $bg} end))}
-') || exit 0
+' 2>/dev/null) || unavailable questions "unavailable — questions.json cannot be read" \
+  "questions.json cannot be read, so no turn is being judged. Reinstall the plugin."
 
 # Scan the exact bytes about to be transmitted, not one field of them. The body
 # also carries tool names taken from the transcript, background statuses and the
@@ -638,8 +696,8 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # writes every non-ASCII character that way, \uff1a for a full-width colon. So does
 # a terminal color code, which ends in m.
 if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
-  echo "(stingray: payload held — secret pattern in outgoing request)" >&2
-  exit 0
+  unavailable secret "payload held — secret pattern in outgoing request" \
+    "a turn was not judged, because the text to send looks like it holds a secret."
 fi
 
 # The question set is part of the classifier's contract, so its hash is logged
@@ -659,12 +717,13 @@ qset_hash=$(jq -cS . "$QUESTIONS" | shasum -a 256 | cut -c1-16)
 case "$ENDPOINT" in
   https://*) ;;
   http://127.0.0.1[:/]*|http://localhost[:/]*|http://[::1][:/]*|http://127.0.0.1|http://localhost) ;;
-  *) echo "(stingray: refusing to send credentials to a non-HTTPS, non-loopback endpoint)" >&2
-     exit 0 ;;
+  *) unavailable endpoint "refusing to send credentials to a non-HTTPS, non-loopback endpoint" \
+       "STINGRAY_ENDPOINT is not HTTPS, so nothing is sent and no turn is being judged." ;;
 esac
 
-out=$(mktemp) || exit 0
-trap 'rm -f "$out"' EXIT
+answer=$(mktemp 2>/dev/null) || unavailable tmp "unavailable — no temporary file" \
+  "cannot create a temporary file, so no turn is being judged."   # finish() removes it
+out=$answer
 # The key and the body reach curl as config lines on stdin, never as arguments.
 # Any process on the machine can read a running program's arguments, and the key
 # was among them for as long as each request took. Windows also converts a native
@@ -688,9 +747,30 @@ meta=$({ printf '%s\n' "$KEY" | config_line 'header = "Authorization: Bearer '
   printf '%s\n' "$body" | config_line 'data-binary = "'
 } | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$curl_max" \
   -K - -H 'content-type: application/json' "$ENDPOINT" 2>/dev/null) || {
-    echo "(stingray: unavailable — network/timeout)" >&2; exit 0; }
+    unavailable network "unavailable — network/timeout" \
+      "the judging service did not answer in time, so a turn was not judged."; }
 code=${meta%% *}; secs=${meta#* }
-[ "$code" = "200" ] || { echo "(stingray: unavailable — HTTP $code)" >&2; exit 0; }
+case "$code" in
+  200) ;;
+  401|403) unavailable key "unavailable — HTTP $code" \
+    "the judging service rejected the API key (HTTP $code), so no turn is being judged." ;;
+  *) unavailable "http-$code" "unavailable — HTTP $code" \
+    "the judging service answered HTTP $code, so a turn was not judged." ;;
+esac
+
+# Every question asked needs a number in [0,1] back. A changed answer format, or
+# a login page in place of the service, otherwise left shape 3 and the language
+# unjudged with no sign of it at all.
+got=$(printf '%s' "$body" | jq -r --slurpfile r "$out" '
+  [ .questions | keys[] as $q | (try $r[0].answers[$q].noul catch null)
+    | (type == "number" and . >= 0 and . <= 1) ]
+  | if all then "all" elif any then "some" else "none" end' 2>/dev/null)
+case "$got" in
+  all) ;;
+  some) tell partial "the judging service left some questions unanswered, so not every check is running." ;;
+  *) unavailable malformed "unavailable — malformed response" \
+    "the judging service sent an answer that cannot be read, so a turn was not judged." ;;
+esac
 
 # The language first: one block per stop carries one instruction, and a reply
 # the user cannot read in their own language is the more basic failure of the
@@ -744,15 +824,16 @@ if [ "$shape3_ask" = "1" ] && [ -n "${wc:-}" ]; then
 fi
 [ "$jev_shapes" = "1" ] || exit 0
 
-# Both scores must be numbers in [0,1]. A character allowlist would admit "2"
-# or "1.2.3", and a score of 2 clears any threshold — malformed input must not
-# be able to block.
+# A score must be a number in [0,1]. A character allowlist would admit "2" or
+# "1.2.3", and a score of 2 clears any threshold — malformed input must not be
+# able to block. One that is missing counts as 0, so the other is still judged.
 read -r na bp <<<"$(jq -r '
   [(.answers.no_action.noul), (.answers.broken_promise.noul)]
-  | if all(type == "number" and . >= 0 and . <= 1) then @tsv else empty end
+  | map(if type == "number" and . >= 0 and . <= 1 then . else "-" end) | @tsv
 ' "$out" 2>/dev/null)"
-[ -n "${na:-}" ] && [ -n "${bp:-}" ] || {
-  echo "(stingray: unavailable — malformed response)" >&2; exit 0; }
+[ "${na:--}" = "-" ] && [ "${bp:--}" = "-" ] && exit 0
+[ "$na" = "-" ] && na=0
+[ "$bp" = "-" ] && bp=0
 
 fired=$(awk -v a="$na" -v b="$bp" -v t="$TAU" 'BEGIN{
   if (a >= t && a >= b) print "no_action";

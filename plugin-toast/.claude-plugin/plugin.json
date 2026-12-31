@@ -1,0 +1,7 @@
+{
+  "name": "stingray-toast",
+  "version": "0.1.0",
+  "description": "Shows a toast when stingray sends a turn back, and when stingray could not judge one. Needs the stingray plugin.",
+  "author": { "name": "Nanako0129" },
+  "license": "MIT"
+}

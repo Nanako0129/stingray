@@ -230,7 +230,7 @@ git clone https://github.com/Nanako0129/stingray ~/stingray
 
 ### 環境需求
 
-macOS 與一般 Linux 發行版皆內建 `bash`、`curl` 與 `perl`。**macOS 預設未安裝 `jq`**。若缺少 `jq`，hook 會在判斷任何形狀前直接 exit 0，並輸出 `(stingray: unavailable — jq not found)`：
+macOS 與一般 Linux 發行版皆內建 `bash`、`curl` 與 `perl`。**macOS 預設未安裝 `jq`**。缺少其中任何一個時，hook 會在判斷任何形狀前直接 exit 0，並每天提醒一次缺了哪一個：
 
 ```bash
 command -v jq || brew install jq      # macOS
@@ -250,7 +250,11 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 1. 前往 <https://typesafe.ai> 取得 key。
 2. 存入 `~/.config/typesafe/api_key`（`chmod 600`），或設定環境變數 `TYPESAFE_API_KEY`。建議使用檔案儲存，環境變數容易暴露給子行程。hook 以 stdin 把 key 交給 `curl`，不會出現在行程清單。
 
-**未設定 key 時，stingray 什麼都不做。** 它會在每個 session 輸出一次 `(stingray: unavailable — no key; Jev checks skipped)`，不會無聲停擺。
+**未設定 key 時，stingray 什麼都不做。** 它會在每個 session 提醒一次。
+
+其他讓一輪沒被檢查的情況也一樣：key 被拒絕、HTTP 錯誤、逾時、回應無法解讀、內容疑似含有密鑰而沒送出，或狀態目錄無法寫入。Claude Code 會在 session 裡顯示訊息，每個 session 每種原因一次；`decisions.jsonl` 則每次都會留下一筆附 `reason` 的 `unavailable`。0.5.0 以前這些只寫到 stderr，而 hook 以 exit 0 結束時，Claude Code 不會顯示 stderr。在 Grok 底下不會顯示訊息，但紀錄照寫。
+
+想改用 toast 顯示這些訊息，並在一輪被攔下時也跳出 toast，可以加裝選用外掛：`claude plugin install stingray-toast@stingray`（見 [`plugin-toast`](plugin-toast/README.md)）。
 
 ## 開關（預設全關）
 

@@ -187,7 +187,7 @@ mutate "lang-range-unchecked" "23.2" '.answers.wrong_language.noul
   | select(type == "number" and . >= 0 and . <= 1)' '.answers.wrong_language.noul'
 mutate "any-answer-ends-it" "24.1" '(($answered[$snd.to] // -1) < $snd.k)' '($answered[$snd.to] == null)' handoffs.jq
 mutate "completed-is-running" "24.4" 'IN("completed",' 'IN("ended",'
-mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || exit 0' '2>/dev/null >"$count_file" || :'
+mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || cannot_write' '2>/dev/null >"$count_file" || :'
 mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
 mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$(j '"'.cwd'"')}' '$(j '"'.cwd'"')'
@@ -197,6 +197,13 @@ mutate "tau-unchecked" "31.1" '|| TAU=0.5' '|| :'
 mutate "tau-zero" "31.4" '[0-9]*[1-9][0-9]*|1' '[0-9]+|1'
 mutate "remote-from-cwd-only" "32.5" 'for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do' 'for d in "${hook_cwd:-}"; do'
 mutate "background-on-one-line" "32.3" 'join("\n| ")' 'join(" | ")'
+mutate "told-on-stderr-only" "34.2" 'jq -cn --arg m "stingray: $to_tell" '"'{systemMessage: "'$m}'"'" ':'
+mutate "told-every-turn" "34.4" '[ -e "$STATE_DIR/stingray-told-$1-$session" ] && return' ':'
+mutate "toast-file-ignored" "35.1" '[ -n "$(find "$STATE_DIR/toast-$session" -mmin -1 2>/dev/null)" ]' 'false'
+mutate "stale-toast-file" "41.1" '-mmin -1' ''
+mutate "unusable-answer-silent" "36.2" '  *) unavailable malformed' '  *) : malformed'
+mutate "told-though-blocked" "39.5" '  else return; fi' '  fi'
+mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk; do' 'for c in jq; do'
 
 wait
 for n in "${names[@]}"; do
