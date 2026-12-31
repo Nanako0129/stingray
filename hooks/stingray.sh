@@ -525,7 +525,6 @@ for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do
   origin="${origin%/}"; origin="${origin%.git}"; [ -n "$origin" ] && names="$names,${origin##*[/:]}"
   [ "${CLAUDE_PROJECT_DIR:-}" = "${hook_cwd:-}" ] && break
 done
-[ -n "${STINGRAY_REDACT_WORDS:-}" ] && names="$names,$STINGRAY_REDACT_WORDS"
 
 # Known ceiling, measured on 50 real messages through this exact pipeline rather
 # than assumed: it does NOT reach "no private content". Line ranges into private
@@ -558,7 +557,7 @@ SECRET_SUB='
     while ($t =~ /sk-[A-Za-z0-9_-]{16,}/g) {
       my $at = $-[0];
       my $before = $at > 64 ? "0" . substr($t, $at - 64, 64) : substr($t, 0, $at);
-      return 1 unless $before =~ /(?:\A|[^A-Za-z0-9%\\\x1b#]|\\(?![xuUcN])|\\u00(?:[01][0-9a-f]|7f)|#(?!x)|\\[nrt]|\[[0-9;?]+[A-Za-z])(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[^])A|(?<!\\)a)\z/;
+      return 1 unless $before =~ /(?:\A|[^A-Za-z0-9%\\\x1b#]|\\(?![xuUcN])|\\u00(?:[01][0-9a-f]|7f)|#(?!x)|\\[nrt]|\[[0-9;?]+[A-Za-z])(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[^b])A|(?<![\\^])a)\z/;
       pos($t) = $at + 3;
     }
     return 0;
@@ -578,7 +577,11 @@ redact_text() {
     # Before the rules that take the header and leave the key: a field name before
     # it, a quote, inline code, a path. A header with no key after it is only a mention.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.{0,200}?[A-Za-z0-9+\/]{20}/s;
-    s/\bAuthorization\s*:[ \t]*\S+([ \t]+\S+)?/Authorization: <redacted>/gi;
+    # Past the end of the line only for what looks like a credential: the next line
+    # may be prose, and the next item of the list is not part of this one.
+    s/\bAuthorization\s*:\s*(?:Bearer|Basic|Digest|Token|ApiKey)\s+[^\s\x02]+/Authorization: <redacted>/gi;
+    s/\bAuthorization\s*:[ \t]*\n\s*[A-Za-z0-9._~+\/=-]{16,}(?!\S)/Authorization: <redacted>/gi;
+    s/\bAuthorization\s*:[ \t]*(?!<redacted>)\S+([ \t]+\S+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
@@ -595,9 +598,11 @@ redact_text() {
     exit 10 if secret($_);
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
-    for my $w (grep { length > 2 && !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "")) {
-      # Not \b: the text is bytes, where a Chinese name has no word boundary. A name
-      # of one such character is left alone: it would be cut out of other words.
+    my @names = grep { !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
+    for my $w (grep { length > 2 } @names, split /\s*,\s*/, ($words // "")) {
+      # Not \b: the text is bytes, where a Chinese name has no word boundary. A folder
+      # named with one such character is left alone: it would be cut out of other
+      # words. One that the user listed is masked.
       my $q = quotemeta $w; s/(?<![A-Za-z0-9_])$q(?![A-Za-z0-9_])/<project>/gi;
     }
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
@@ -626,7 +631,7 @@ redact_text() {
       $_ = join " ", @items;
     }
     print;
-  ' -- -n="$names" -kind="$1"
+  ' -- -n="$names" -words="${STINGRAY_REDACT_WORDS:-}" -kind="$1"
 }
 
 # The cut counts bytes, so it can land inside a multi-byte character and leave its

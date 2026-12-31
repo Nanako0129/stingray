@@ -875,6 +875,7 @@ check "52.6 a key after ^A → held" "$(mk 'x ^Ask-abcdefghijklmnop1234' '[]' se
 check "52.7 the words after a written-out escape or color and after ^ → sent" \
   "$(mk 'say \nask-me-anything-page-two, \033[32mdisk-usage-monitor-daemon, [32mtask-queue-refactor-two and git log main ^task-queue-refactor-two' '[]' sess-52g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "52.8 a key after [A that lost its ESC → held" "$(mk 'x [Ask-abcdefghijklmnop1234' '[]' sess-52h)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.10 a key after a quoted ESC A → held" "$(mk 'x \u001bAsk-abcdefghijklmnop1234' '[]' sess-52j)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "52.9 a word after a control character → sent" "$(mk "$(printf 'title\007task-queue-refactor-phase-two')" '[]' sess-52i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "52.5 the words at a line start, in color, in a link and a path → sent" \
   "$(mk "$(printf 'Merged:\ntask-queue-refactor-phase-two\nask-me-anything-page-two\n\033[32mdisk-usage-monitor-daemon\033[0m\n[subtask-runner-integration-tests] and src\\task-queue-refactor-two')" '[]' sess-52e)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
@@ -903,6 +904,14 @@ check "53.13 a project named with one character → sent" "$(mk '中文也測試
 result "53.14 other words keep that character" jq -e '.questions.no_action.instructions.final_text | startswith("中文也")' "$(last_sent)"
 check "53.15 a code block after Authorization: → sent" "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\nThe build passed today.')" '[]' sess-53n)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.16 the sentence after it is whole" jq -e '.questions.no_action.instructions.final_text | contains("The build passed today.")' "$(last_sent)"
+T=dXNlcjpwYXNzd29yZDEyMw==
+for form in 'Bearer\n' '\n  ' '\nBearer '; do
+  check "53.17 a header wrapped before its token ($form) → sent" "$(mk "$(printf "The header was Authorization: ${form}$T\nThe build passed today.")" '[]' sess-53q)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "53.18 without the token, with the sentence ($form)" \
+    jq -e --arg t "$T" '.questions.no_action.instructions.final_text | (contains($t) | not) and contains("The build passed today.")' "$(last_sent)"
+done
+check "53.19 a one-character word the user listed → sent" "$(mk '禪 的測試都過了，可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=禪 "${ZEROS[@]}"
+result "53.20 it is masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project>")' "$(last_sent)"
 
 # 54. One item's text does not take another item with it.
 check "54.1 an unclosed fence in two tasks → sent" \
