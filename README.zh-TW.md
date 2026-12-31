@@ -276,7 +276,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 最小的設定是單獨開 `STINGRAY_SHAPE3=1`：每一輪一個題目，問回覆有沒有承諾要盯著什麼。背景有東西在跑時，同一次請求會再帶第二題（`watch_mismatch`），而且連同工具清單與背景狀態一起送出；即使 `STINGRAY_SHAPE3_JUDGE` 沒開，也會問、也會記錄。
 
-其餘參數設定：`STINGRAY_TAU`（0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
+其餘參數設定：`STINGRAY_TAU`（0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串）、`STINGRAY_TRANSCRIPT_TAIL_BYTES`（128 MiB：在 transcript 最後這麼多位元組裡找這一輪的開頭；這一輪開始得更早，或內容超過 32 MiB 時，工具清單會以「無法取得」送出），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
 
 ## 什麼東西會離開你的電腦
 
@@ -383,7 +383,7 @@ TypeSafe 的資料處理位於美國境內，也未聲明資料保留期限。�
 
 只開 `STINGRAY_SHAPE3=1` 或 `STINGRAY_LANG=1` 時，每一輪只要有東西要問，也會多這一次往返；在 0.3.0、0.2.0 以前則分別完全沒有。只帶一個題目的請求在 12 次呼叫中耗時 0.68–1.03 秒──這是直接用相同格式的請求打端點量的，不是在 hook 執行點量的；透過出貨的 hook 則是 0.70–0.99 秒。開了多個開關時，各自的題目共用同一次請求，不會多一次往返。
 
-開了 `STINGRAY_SHAPE3=1` 時，hook 還會在本機、送出請求之前讀 transcript 找交辦：55 MB 的 transcript 在 load average 14 下花 0.32–0.72 秒。
+開了 `STINGRAY_SHAPE3=1` 時，hook 還會在本機、送出請求之前掃描整份 transcript 找交辦：load average 3 下，902 MB 花 1.2 秒，2.6 GB 花 4.1 秒。掃描超過 3 秒就放棄：那一輪不判斷形狀 3，`decisions.jsonl` 會留下一筆 `watch_unjudged`，其他檢查照常，但請求的時限會縮短。0.4.2 以前，這個掃描與工具清單都沒有上限，遇到 1.68 GB 的 transcript 會超過 hook 的 10 秒逾時，那個 session 完全沒被檢查。
 
 ## 迴圈防護
 

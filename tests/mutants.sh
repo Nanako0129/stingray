@@ -93,11 +93,11 @@ mutate "handoffs-ignored" "8.1" \
   '[ -n "$handoffs" ] && running=$((running + $(printf '"'"'%s\n'"'"' "$handoffs" | grep -c .)))' \
   ':'
 mutate "answer-ignored" "8.2" \
-  '| select([ $incoming[]' \
-  '| select([ $incoming[] | select(false)' \
+  '| select(($answered[$snd.to] // -1) < $snd.k)' \
+  '' \
   handoffs.jq
 mutate "subagent-counted" "8.3" \
-  '| select($cross | index($snd.id))' \
+  '| select($cross[$snd.id | tostring])' \
   '' \
   handoffs.jq
 mutate "quote-is-answer" "8.4" \
@@ -107,6 +107,26 @@ mutate "quote-is-answer" "8.4" \
 mutate "failed-scan-is-none" "8.5" \
   'handoffs=""; running=-1' \
   'handoffs=""'
+
+# The handoff scan limited to a tail again (8.7), and the scan without its time
+# limit (8.8).
+mutate "handoffs-tail-only" "8.7" \
+  '"$transcript_file" 2>/dev/null \' \
+  '<(tail -c "$TAIL_BYTES" "$transcript_file" | sed 1d) 2>/dev/null \'
+mutate "scan-uncapped" "8.8" \
+  'alarm 3 }' \
+  '}'
+# What surrounds that limit: the request not shortened (8.9), an unreadable file
+# taken for one without handoffs (8.11), and no bound on what jq is given (8.12).
+mutate "request-not-shortened" "8.9" \
+  '--max-time "$curl_max"' \
+  '--max-time "$TIMEOUT"'
+mutate "unreadable-is-none" "8.11" \
+  '[ -r "$transcript_file" ] || exit 1' \
+  ':'
+mutate "jq-input-unbounded" "8.12" \
+  'exit 1 if ($kept += length) > 33554432; print' \
+  'print'
 
 # Mutant 9 — the byte cut left as it was. A cut inside a character reaches the
 # language mask, which dies on it; case L11 is cut exactly there.
