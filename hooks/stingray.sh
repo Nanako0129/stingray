@@ -574,9 +574,14 @@ esac
 
 out=$(mktemp) || exit 0
 trap 'rm -f "$out"' EXIT
-meta=$(curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$TIMEOUT" \
+# The body goes to curl on stdin, not as an argument. Windows converts a native
+# program's arguments to the system code page, so under Git Bash with code page
+# 950 the endpoint received Big5 and answered HTTP 400 to every request, English
+# replies included: questions.json is Traditional Chinese and is in each body
+# (issues #26 and #29). printf rather than <<<, which would append a newline.
+meta=$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$TIMEOUT" \
   -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
-  -d "$body" "$ENDPOINT" 2>/dev/null) || {
+  --data-binary @- "$ENDPOINT" 2>/dev/null) || {
     echo "(stingray: unavailable — network/timeout)" >&2; exit 0; }
 code=${meta%% *}; secs=${meta#* }
 [ "$code" = "200" ] || { echo "(stingray: unavailable — HTTP $code)" >&2; exit 0; }

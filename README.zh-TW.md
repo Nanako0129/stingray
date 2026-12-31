@@ -239,6 +239,8 @@ command -v jq || sudo apt install jq  # Debian/Ubuntu
 
 不需安裝額外 SDK 或相依套件。
 
+CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但沒有自動測試涵蓋。0.4.0 以前，在系統字碼頁為 950 的機器上，每次請求都會得到 `(stingray: unavailable — HTTP 400)`，等於沒有任何檢查生效；0.4.1 修正了請求內容的傳送方式。
+
 `STINGRAY_ENDPOINT` 僅接受 HTTPS URL，或限定 loopback 本機測試伺服器的純 HTTP。請求一律帶有 `Authorization: Bearer` 標頭；非 loopback 的未加密連線會遭拒絕，避免憑證以明文傳輸。
 
 ## API key

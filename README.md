@@ -246,6 +246,8 @@ command -v jq || sudo apt install jq  # Debian/Ubuntu
 
 No SDK or additional runtime is required.
 
+CI runs on Linux and macOS only. On Windows, Git Bash users have run it, but nothing tests it there. Up to 0.4.0, every request on a machine with system code page 950 came back as `(stingray: unavailable — HTTP 400)`, so no check ever ran; 0.4.1 fixes how the request body is sent.
+
 `STINGRAY_ENDPOINT` accepts HTTPS URLs, or plain HTTP restricted to loopback where local test servers run. Outgoing requests carry `Authorization: Bearer`; unencrypted requests to non-loopback destinations are rejected to avoid transmitting keys over plaintext connections.
 
 ## API key

@@ -411,6 +411,30 @@ else
   fail=$((fail+1)); printf '  FAIL  L11.1 wrong_language went out with an empty final_text\n'
 fi
 
+# L12. The request body never travels in curl's arguments. Windows converts them
+#     to the system code page, which turned every body into invalid UTF-8 there
+#     (issues #26 and #29). That conversion does not happen on the platforms CI
+#     runs on, so the case checks what causes it: a curl placed first on PATH
+#     records its arguments, then runs the real one. The body must be absent
+#     from them and must still reach the stub with the message intact.
+REAL_CURL=$(command -v curl)
+mkdir -p "$TMP/shim"
+cat >"$TMP/shim/curl" <<SHIM
+#!/bin/bash
+printf '%s\\n' "\$@" >"$TMP/curl-args"
+exec "$REAL_CURL" "\$@"
+SHIM
+chmod +x "$TMP/shim/curl"
+check "L12 request sent through the recording curl → pass" "$(mk "$NEUTRAL" '[]' sess-L12)" 0 "-" \
+  PATH="$TMP/shim:$PATH" STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${ZEROS[@]}"
+if [ -s "$TMP/curl-args" ] && ! grep -q 'questions' "$TMP/curl-args" \
+   && tail -n 1 "$TMP/captured-ZERO" 2>/dev/null \
+      | jq -e --arg m "$NEUTRAL" '.questions.wrong_language.instructions.final_text == $m' >/dev/null 2>&1; then
+  pass=$((pass+1)); printf '  ok    L12.1 body kept out of the arguments, received intact\n'
+else
+  fail=$((fail+1)); printf '  FAIL  L12.1 body in the arguments of curl, or not received intact\n'
+fi
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]
