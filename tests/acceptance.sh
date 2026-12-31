@@ -489,7 +489,8 @@ else
   fail=$((fail+1)); printf '  FAIL  L11.1 wrong_language went out with an empty final_text\n'
 fi
 
-# L12. The request body never travels in curl's arguments. Windows converts them
+# L12. Neither the request body nor the key travels in curl's arguments, where
+#     every process on the machine can read them. Windows also converts them
 #     to the system code page, which turned every body into invalid UTF-8 there
 #     (issues #26 and #29). That conversion does not happen on the platforms CI
 #     runs on, so the case checks what causes it: a curl placed first on PATH
@@ -504,12 +505,12 @@ SHIM
 chmod +x "$TMP/shim/curl"
 check "L12 request sent through the recording curl → pass" "$(mk "$NEUTRAL" '[]' sess-L12)" 0 "-" \
   PATH="$TMP/shim:$PATH" STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${ZEROS[@]}"
-if [ -s "$TMP/curl-args" ] && ! grep -q 'questions' "$TMP/curl-args" \
+if [ -s "$TMP/curl-args" ] && ! grep -qE 'questions|Bearer|dummy' "$TMP/curl-args" \
    && tail -n 1 "$TMP/captured-ZERO" 2>/dev/null \
       | jq -e --arg m "$NEUTRAL" '.questions.wrong_language.instructions.final_text == $m' >/dev/null 2>&1; then
-  pass=$((pass+1)); printf '  ok    L12.1 body kept out of the arguments, received intact\n'
+  pass=$((pass+1)); printf '  ok    L12.1 key and body kept out of the arguments, body received intact\n'
 else
-  fail=$((fail+1)); printf '  FAIL  L12.1 body in the arguments of curl, or not received intact\n'
+  fail=$((fail+1)); printf '  FAIL  L12.1 key or body in the arguments of curl, or body not received intact\n'
 fi
 
 # 20. Shapes 1 and 2 block. The scores are 0.6, not 1.0, so these also fail when

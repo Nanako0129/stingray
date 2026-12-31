@@ -248,7 +248,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 每一項檢查都會呼叫 TypeSafe System One（預設 `jev-1.16.0`）：形狀 1、形狀 2、形狀 3 的承諾與對應判斷，以及語言檢查。
 
 1. 前往 <https://typesafe.ai> 取得 key。
-2. 存入 `~/.config/typesafe/api_key`（`chmod 600`），或設定環境變數 `TYPESAFE_API_KEY`。建議使用檔案儲存，環境變數容易暴露給子行程。
+2. 存入 `~/.config/typesafe/api_key`（`chmod 600`），或設定環境變數 `TYPESAFE_API_KEY`。建議使用檔案儲存，環境變數容易暴露給子行程。hook 以 stdin 把 key 交給 `curl`，不會出現在行程清單。
 
 **未設定 key 時，stingray 什麼都不做。** 它會在每個 session 輸出一次 `(stingray: unavailable — no key; Jev checks skipped)`，不會無聲停擺。
 

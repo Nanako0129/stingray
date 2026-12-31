@@ -255,7 +255,7 @@ CI runs on Linux and macOS only. On Windows, Git Bash users have run it, but not
 Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2, shape 3's promise and correspondence judgements, and the language check.
 
 1. Obtain a key at <https://typesafe.ai>.
-2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes.
+2. Place it in `~/.config/typesafe/api_key` (`chmod 600`), or export `TYPESAFE_API_KEY`. The configuration file is preferred because environment variables are exposed to child processes. The hook hands the key to `curl` on stdin, so it never appears in the process list.
 
 **Without an API key, stingray does nothing.** It outputs `(stingray: unavailable — no key; Jev checks skipped)` once per session rather than failing silently.
 

@@ -162,8 +162,11 @@ mutate "cut-splits-char" "L11" \
 # it to the system code page. Nothing else fails on Linux or macOS; case L12.1
 # reads the arguments curl was given.
 mutate "body-in-argv" "L12.1" \
-  '--data-binary @- "$ENDPOINT"' \
-  '-d "$body" "$ENDPOINT"'
+  "-K - -H 'content-type: application/json'" \
+  "-d \"\$body\" -K - -H 'content-type: application/json'"
+mutate "key-in-argv" "L12.1" \
+  "-K - -H 'content-type: application/json'" \
+  "-H \"Authorization: Bearer \$KEY\" -K - -H 'content-type: application/json'"
 
 # Mutants for cases 20–28. Every one of these passed all the suites until
 # 2026-12-31, the first two with STINGRAY=1 never blocking on shapes 1 and 2.
