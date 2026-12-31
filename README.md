@@ -287,7 +287,7 @@ Precedence and execution rules:
 
 The smallest configuration is `STINGRAY_SHAPE3=1` alone: one question per turn, about whether the reply promised a watch. When something is running in the background, a second one (`watch_mismatch`) rides in the same request, carrying the tool list and background statuses as well, and is logged even while `STINGRAY_SHAPE3_JUDGE` is off.
 
-Additional configuration options: `STINGRAY_TAU` (0.5; above 0 and up to 1, anything else is read as 0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), `STINGRAY_TRANSCRIPT_TAIL_BYTES` (128 MiB: how much of the transcript's end is searched for the start of this turn; when the turn began earlier, or holds more than 32 MiB, its tool list is sent as unavailable), and `STINGRAY_JEV_MODEL` (`jev-1.16.0`, pinned to prevent unannounced classifier changes).
+Additional configuration options: `STINGRAY_TAU` (0.5; a decimal above 0 and up to 1, anything else is read as 0.5), `STINGRAY_TIMEOUT` (6s), `STINGRAY_MAX_BLOCKS` (3 in a row), `STINGRAY_STATE_DIR` (`~/.local/state/stingray`), `STINGRAY_REDACT_WORDS` (extra terms to mask), `STINGRAY_TRANSCRIPT_TAIL_BYTES` (128 MiB: how much of the transcript's end is searched for the start of this turn; when the turn began earlier, or holds more than 32 MiB, its tool list is sent as unavailable), and `STINGRAY_JEV_MODEL` (`jev-1.16.0`, pinned to prevent unannounced classifier changes).
 
 ## What leaves your machine
 
@@ -306,7 +306,7 @@ User prompts sent to Claude are never transmitted. Tool arguments, file contents
 
 Redaction strips fenced code, block quotes, inline code spans, and URLs. It drops any line containing absolute paths, relative paths, or filenames, and masks commit SHAs, issue numbers, and project names. Project names are derived dynamically from the local working directory and git remote URL. Mentioned sibling projects cannot be inferred automatically; list them in `STINGRAY_REDACT_WORDS` if masking is required.
 
-Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
+The background list is cut to its first 6,000 bytes. Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
 
 Before transmission, outbound bytes pass through two credential checks:
 1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`.

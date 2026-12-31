@@ -30,8 +30,11 @@ while IFS=$'\t' read -r expect origin tools bg text; do
      state: {source: "the end of one turn in a Claude Code transcript"},
      questions: ($q[0] | {broken_promise}
        | .broken_promise.instructions += {final_text: ($ft | gsub("\\\\n"; "\n")), tools: $tl, background: $bg})}')
-  score=$(curl -sS --max-time 15 -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
-    -d "$body" "$ENDPOINT" 2>/dev/null | jq -r '.answers.broken_promise.noul | select(type == "number")' 2>/dev/null)
+  # The key and the body go in on stdin, as in the hook: arguments are visible to
+  # every process on the machine.
+  score=$({ printf 'header = "Authorization: Bearer %s"\n' "$KEY"
+      printf '%s\n' "$body" | LC_ALL=C sed -e 's/[\\"]/\\&/g' -e 's/^/data-binary = "/' -e 's/$/"/'
+    } | curl -sS --max-time 15 -K - -H 'content-type: application/json' "$ENDPOINT" 2>/dev/null | jq -r '.answers.broken_promise.noul | select(type == "number")' 2>/dev/null)
   if [ -z "$score" ]; then
     unscored=$((unscored + 1)); printf 'UNSCORED  (%s) %s\n' "$origin" "$text"; continue
   fi

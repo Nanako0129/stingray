@@ -99,4 +99,10 @@ out=$(payload "The CI build finished successfully; all checks passed." '[]' |
 jq -e 'select(.shape == "watch_none")' "$tmp/allow-state/decisions.jsonl" >/dev/null || {
   echo "codex-hook: completed report was not scored" >&2; exit 1; }
 
+# This adapter's jq writes non-ASCII as \uXXXX, so a key right after a full-width
+# colon follows a letter or digit in the body. It must still hold the request.
+rm -f "$tmp/allow-captured"
+payload "金鑰：sk-abcdefghijklmnop1234" '[]' | bash "$ROOT/hooks/stingray-codex.sh" >/dev/null 2>&1
+[ ! -s "$tmp/allow-captured" ] || { echo "codex-hook: a key after a CJK character was sent" >&2; exit 1; }
+
 echo "codex-hook: OK (v$version)"

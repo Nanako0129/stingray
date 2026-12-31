@@ -638,6 +638,11 @@ check "30.1 a task- name is not a key → sent" "$(mk "The branch task-queue-ref
   STINGRAY=1 "${ZEROS[@]}"
 check "30.2 a key at the start of a line → held" "$(mk "The key is
 sk-abcdefghijklmnop1234 now." '[]' sess-30b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "30.3 a key right after a full-width colon → held" "$(mk "金鑰：sk-abcdefghijklmnop1234" '[]' sess-30c)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+
+check "30.4 a key after a terminal color code → held" "$(mk "$(printf 'Key \033[31msk-abcdefghijklmnop1234')" '[]' sess-30d)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
 
 # 31. A threshold awk cannot read as a number.
 check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
@@ -646,6 +651,9 @@ check "31.2 STINGRAY_TAU=50% at 0.6 → block" "$(mk "$NEUTRAL" '[]' sess-31b)" 
   STINGRAY=1 STINGRAY_TAU=50% "${JEV[@]}" "$(to "$NOACT_PORT")"
 check "31.3 a valid STINGRAY_TAU is kept → pass" "$(mk "$NEUTRAL" '[]' sess-31c)" 0 "-" \
   STINGRAY=1 STINGRAY_TAU=.8 "${JEV[@]}" "$(to "$NOACT_PORT")"
+
+check "31.4 STINGRAY_TAU=0.0 does not block everything → pass" "$(mk "$NEUTRAL" '[]' sess-31d)" 0 "-" \
+  STINGRAY=1 STINGRAY_TAU=0.0 "${ZEROS[@]}"
 
 # 32. The background list. A status nobody has listed is work under way, and an
 #     item redaction empties does not take the others with it.
@@ -656,7 +664,21 @@ check "32.2 one item names a file → sent" \
   "$(mk "$NEUTRAL" '[{"id":"b","type":"shell","status":"running","description":"Run tests/acceptance.sh"},{"id":"a","type":"agent","status":"running","description":"Fresh verifier"}]' sess-32b)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.3 the other item still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("running: | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+check "32.6 a description that begins with > → sent" \
+  "$(mk "$NEUTRAL" '[{"id":"a","type":"shell","status":"running","description":"> 90% coverage watch"},{"id":"b","type":"shell","status":"running","description":"Build"}]' sess-32f)" 0 "-" \
+  STINGRAY=1 "${ZEROS[@]}"
+result "32.7 the whole list, as written" \
+  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' <(tail -n 1 "$TMP/captured-ZERO")
+{ ho_send toolu_A win-check "$HO_CROSS"; ho_send toolu_B "fix stingray.sh now" "$HO_CROSS"; } >"$TMP/ho-names.jsonl"
+check "32.8 one handoff names a file → sent" "$(ho_mk "$TMP/ho-names.jsonl" sess-32h)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "32.9 the other handoff still arrives" \
+  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+git init -q "$TMP/checkout2" && git -C "$TMP/checkout2" remote add origin https://example.invalid/me/secretproduct.git
+check "32.4 session moved out of its project → sent" "$(mk "Done with secretproduct, all tests pass." '[]' sess-32d)" 0 "-" \
+  STINGRAY=1 CLAUDE_PROJECT_DIR="$TMP/checkout2" "${ZEROS[@]}"
+result "32.5 the project's repository name is still masked" \
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' <(tail -n 1 "$TMP/captured-ZERO")
 
 # 33. A long scheduled prompt does not use up the hook's 10 seconds. 20 KB took
 #     bash 3.2 about a minute.
@@ -664,6 +686,8 @@ LONG_CRON=$(mk "$NEUTRAL" '[]' sess-33 | jq -c '.session_crons=[{id:"c",schedule
 t33=$SECONDS
 check "33 20 KB scheduled prompt → sent" "$LONG_CRON" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "33.1 in under 5 seconds" [ $((SECONDS - t33)) -lt 5 ]
+result "33.2 the background sent is cut to 6,000 bytes" \
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' <(tail -n 1 "$TMP/captured-ZERO")
 
 # 34. Not judging is said where the user sees it: a systemMessage on stdout, once
 #     per session and cause, and a record in decisions.jsonl every time.
