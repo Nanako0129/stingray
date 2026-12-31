@@ -792,7 +792,7 @@ result "43.2 on record" jq -se 'any(.[]; .reason == "payload")' "$TMP/state/deci
 check "44 Windows working directory → sent" \
   "$(mk "Work on secretproj is done, all tests pass." '[]' sess-44 | jq -c '.cwd="C:\\Users\\me\\secretproj"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "44.1 the project's name is masked" \
-  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproj") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproj") | not)' "$(last_sent)"
 
 # 45. The last silent ones: a tool that is there and fails, a file missing from
 #     the install, and a host that passes no background list.
@@ -818,7 +818,7 @@ result "45.7 the hook uses no here-string or here-document" \
 check "46 a 20 KB cron prompt and a pending handoff → sent" \
   "$(ho_mk "$TMP/ho-pending.jsonl" sess-46 | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("字詞 " * 4000)}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "46.1 the handoff is still in the list" \
-  jq -e '.questions.no_action.instructions.background | contains("session: win-94") and contains("scheduled: 字詞") and (contains("\ufffd") | not) and utf8bytelength <= 6000' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("session: win-94") and contains("scheduled: 字詞") and (contains("\ufffd") | not) and utf8bytelength <= 6000' "$(last_sent)"
 
 # 47. A scan that did not run is not a clean scan.
 mkdir -p "$TMP/noscan"
