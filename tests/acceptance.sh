@@ -772,6 +772,18 @@ result "41.1 the user is told on stdout" said "rejected the API key"
 check "42 only spaces left after redaction → pass" "$(mk "$(printf '`code`　 \n\t　')" '[]' sess-42)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "42.1 no request was made" [ ! -s "$TMP/captured-ZERO" ]
 
+# 43. Input jq cannot read is said, not passed over: every field comes from that
+#     one jq, so a program it cannot compile would switch the hook off unseen.
+check "43 input that is not JSON → pass" "not json" 0 "could not read the hook" STINGRAY=1 "${ZEROS[@]}"
+result "43.1 the user is told" said "could not read what Claude Code passed"
+result "43.2 on record" jq -se 'any(.[]; .reason == "payload")' "$TMP/state/decisions.jsonl"
+
+# 44. Claude Code on Windows gives the working directory with backslashes.
+check "44 Windows working directory → sent" \
+  "$(mk "Work on secretproj is done, all tests pass." '[]' sess-44 | jq -c '.cwd="C:\\Users\\me\\secretproj"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "44.1 the project's name is masked" \
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproj") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

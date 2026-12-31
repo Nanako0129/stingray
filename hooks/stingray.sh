@@ -237,7 +237,8 @@ done
 # "null", as with jq -r; each use below decides what to do with either.
 # running and bg_text stay empty unless background_tasks is an array.
 session=""; reentry=""; last=""; hook_cwd=""; transcript=""; prompt_id=""; running=""; bg_text=""
-eval "$(jq -r '
+# IN() would need jq 1.6, and on 1.5 the whole program would fail to compile.
+fields=$(jq -r '
   def f($n; v): "\($n)=\(v | tostring | gsub("\u0000"; "") | until(endswith("\n") | not; rtrimstr("\n")) | @sh)";
   f("session"; .session_id), f("reentry"; .stop_hook_active),
   f("last"; .last_assistant_message), f("hook_cwd"; .cwd),
@@ -245,15 +246,16 @@ eval "$(jq -r '
   if (.background_tasks | type) != "array" then empty else
     # A status is only called "current task status" in the hooks reference, with
     # no list of values, so what is not known to have ended counts as running.
-    f("running"; try (([.background_tasks[] | select((.status | tostring | ascii_downcase)
-        | IN("completed", "complete", "done", "finished", "succeeded", "success",
-             "failed", "error", "errored", "killed", "stopped", "terminated",
-             "cancelled", "canceled", "exited", "timeout", "timed_out") | not)] | length)
+    f("running"; try (([.background_tasks[] | select((.status | tostring | ascii_downcase) as $st
+        | ["completed", "complete", "done", "finished", "succeeded", "success",
+           "failed", "error", "errored", "killed", "stopped", "terminated",
+           "cancelled", "canceled", "exited", "timeout", "timed_out"] | index($st) == null)] | length)
       + ((.session_crons // []) | length)) catch "unknown"),
     f("bg_text"; try (
       [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)")"),
         ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)")") ]
-      | if length == 0 then "nothing running or scheduled" else join("\n| ") end) catch "") end' 2>/dev/null)"
+      | if length == 0 then "nothing running or scheduled" else join("\n| ") end) catch "") end' 2>/dev/null)
+eval "$fields"
 
 # ── Loop protection ───────────────────────────────────────────────────────────
 # Second guard, independent of the first. Should stop_hook_active ever be reset
@@ -268,7 +270,7 @@ eval "$(jq -r '
 # that never reset left the hook doing nothing for the rest of a long session
 # once spent — measured 2026-10-08 on a session that had reached 20 on 09-26
 # and logged nothing after.
-[ -n "$session" ] && [ "$session" != "null" ] || exit 0
+[ -z "$fields" ] || { [ -n "$session" ] && [ "$session" != "null" ]; } || exit 0
 
 # Claude Code shows nobody the stderr of a hook that exits 0. Until 0.5.0 that
 # was the only place a rejected key, a dead network or HTTP 400 on every request
@@ -327,7 +329,7 @@ if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
   exit 0
 fi
 
-[ -n "$last" ] && [ "$last" != "null" ] || exit 0
+[ -z "$fields" ] || { [ -n "$last" ] && [ "$last" != "null" ]; } || exit 0
 
 # An unwritable directory would send the request and then drop its answer, since
 # a block that cannot be counted is not made.
@@ -353,6 +355,11 @@ log() {   # log <shape> <score> <would_block> [reason]
 # writable block counter still reached block(): the hook blocked while the one
 # log that calibration depends on silently lost the decision.
 # prompt_id is recorded so that blocks can be tied to the turn they stopped.
+
+# There is no session id, so it is said each time.
+[ -n "$fields" ] || { session=unreadable; rm -f "$STATE_DIR/stingray-told-payload-unreadable" 2>/dev/null
+  unavailable payload "unavailable — jq could not read the hook's input" \
+    "jq could not read what Claude Code passed to the hook, so no turn is being judged."; }
 
 # The only exit that blocks. The reason goes to stderr because stdout does not
 # reach the model (measured, see header).
@@ -490,10 +497,11 @@ KEY="${TYPESAFE_API_KEY:-${HOME:+$(cat "$HOME/.config/typesafe/api_key" 2>/dev/n
 # the repository the remote points at. STINGRAY_REDACT_WORDS adds any others
 # (comma separated) — sibling projects you happen to mention by name are not
 # discoverable from here, so that list is the only way to cover them.
-names="${hook_cwd%/}"; names="${names##*/}"
+# Claude Code on Windows gives C:\Users\me\proj, so both separators count.
+names="${hook_cwd//\\//}"; names="${names%/}"; names="${names##*/}"
 # Both where the session is and where it started: after a cd out of the project,
 # neither the project's folder nor its remote is found from cwd.
-started="${CLAUDE_PROJECT_DIR:-}"; started="${started%/}"; [ -n "$started" ] && names="$names,${started##*/}"
+started="${CLAUDE_PROJECT_DIR:-}"; started="${started//\\//}"; started="${started%/}"; [ -n "$started" ] && names="$names,${started##*/}"
 for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do
   [ -n "$d" ] && [ -d "$d" ] || continue
   origin=$(git -C "$d" remote get-url origin 2>/dev/null)
@@ -544,7 +552,9 @@ redact_text() {
       s/\n+\z//;
       $_ = substr($_, -2400) if length > 2400;
       s/\A[\x80-\xBF]{1,3}//;             # the rest of a character the cut split
-      $_ = "" if /\A(?:\s|\xE3\x80\x80)*\z/;   # nothing but space, U+3000 included
+      # Nothing but space is nothing to judge. The text is bytes here, so the
+      # Unicode spaces (U+3000, U+2028 and the rest) are written out.
+      $_ = "" if /\A(?:\s|\xC2[\x85\xA0]|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80)*\z/;
     } else {
       s/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//;
       tr/\n/ /; tr/\x01//d;

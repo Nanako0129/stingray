@@ -182,7 +182,7 @@ mutate "no-size-cut" "22.4" 'if length > 2400' 'if 0'
 mutate "claim-range-unchecked" "23.1" 'type == "number" and . >= 0 and . <= 1 then tostring' 'type == "number" then tostring'
 mutate "lang-range-unchecked" "23.2" 'type == "number" and . >= 0 and . <= 1 then tostring' 'type == "number" then tostring'
 mutate "any-answer-ends-it" "24.1" '(($answered[$snd.to] // -1) < $snd.k)' '($answered[$snd.to] == null)' handoffs.jq
-mutate "completed-is-running" "24.4" 'IN("completed",' 'IN("ended",'
+mutate "completed-is-running" "24.4" '["completed",' '["ended",'
 mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || cannot_write' '2>/dev/null >"$count_file" || :'
 mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
@@ -199,6 +199,8 @@ mutate "toast-file-ignored" "35.1" '[ -n "$(find "$STATE_DIR/toast-$session" -mm
 mutate "stale-toast-file" "41.1" '-mmin -1' ''
 mutate "unusable-answer-silent" "36.2" '  *) unavailable malformed' '  *) : malformed'
 mutate "told-though-blocked" "39.5" '  else return; fi' '  fi'
+mutate "backslash-path" "44.1" 'names="${hook_cwd//\\//}"' 'names="$hook_cwd"'
+mutate "unread-input-silent" "43.1" '[ -n "$fields" ] || { session' 'true || { session'
 mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk; do' 'for c in jq; do'
 
 wait
