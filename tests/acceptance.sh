@@ -1047,9 +1047,11 @@ Second:
 Now I will push.' 'TS1. I fixed it.'
 kept '19 a span in double backticks' 'Set ``a `token`: secretcode four`` now. All tests pass.' 'All tests pass.'
 result "57.20 what it holds is not sent" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
-kept '21 a sentence after a parameter' '**Authorization**: OAuth scope=read is sent now. Next I will push the fix.' 'Next I will push the fix.'
+kept '21 a sentence after a parameter' '**Authorization**: OAuth scope=read is sent now. Next I will push the fix.' 'OAuth scope=read is sent now. Next I will push the fix.'
 kept '22 counts and dates after Tokens:' '- **Tokens**: 45,231 used, until 2027-01-15.
 | Password | SHA-256 | PBKDF2 |' '45,231 used, until 2027-01-15.'
+kept '23 a sentence with quotes and response= after a token' 'The call with Bearer abc12345def works now; next I will rerun it with "timeout=30" and check that response=ok.' 'next I will rerun it with "timeout=30" and check that response=ok.'
+kept '24 the fields of a log line' 'The log shows Bearer abc12345def, status=ok duration=35ms retries=0 response=ok. I will push it.' 'duration=35ms retries=0 response=ok. I will push it.'
 kept '17 a name in backticks' 'The `acme_payments_secret`: rotated, tests pass.' 'rotated, tests pass.'
 result "57.18 the name is not sent" jq -e '.questions.no_action.instructions.final_text | contains("acme") | not' "$(last_sent)"
 kept '4 a block with CRLF' "$(printf '````\r\ncode\r\n```\r\n````\r\nNow I will push the fix.')" 'Now I will push the fix.'
