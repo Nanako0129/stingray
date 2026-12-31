@@ -334,9 +334,15 @@ describe('conservative redaction and UTF-8 limit', () => {
     assert.equal(ft2.includes('\uFFFD'), false, 'must not contain broken UTF-8 replacement chars');
   });
 
+  it('masks a project name of two Chinese characters, not of one', () => {
+    const sent = (cwd, text) => JSON.stringify(makeSampleBody({ cwd, text }));
+    assert.match(sent('/tmp/善解', '善解專案的測試都過了，可以送審，接下來不需要其他動作。'), /<project>專案/);
+    assert.match(sent('/tmp/中', '中文也測試過了，可以送審，接下來不需要其他動作。'), /中文也測試/);
+  });
+
   it('does not take ordinary identifiers for keys', () => {
     for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
-      '\u001b[32mdisk-usage-monitor-daemon', '\u001b[2Ktask-queue-refactor-phase-two', '[Ask-me-anything-page-two](x)', '\\nask-me-anything-page-two', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
+      '\u001b[32mdisk-usage-monitor-daemon', '\u001b[2Ktask-queue-refactor-phase-two', 'main ^task-queue-refactor-phase-two', '\\nask-me-anything-page-two', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
       assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
     }
   });
@@ -366,6 +372,7 @@ describe('conservative redaction and UTF-8 limit', () => {
       `${safePrefix} b"\\xef\\xbc\\x9a${['sk', 'abcdefghijklmnop1234'].join('-')}"`,
       `${safePrefix} b"\\xca${['sk', 'abcdefghijklmnop1234'].join('-')}"`,
       `${safePrefix} token%253A${['sk', 'abcdefghijklmnop1234'].join('-')}`,
+      `${safePrefix} x [A${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} \u001b[A${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} \u001b[31m${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} ${['sk', 'desk', 'prod', '9f8e7d6c5b4a3210'].join('-')}`,

@@ -189,7 +189,7 @@ mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apike
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
 mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$hook_cwd}' '$hook_cwd'
 mutate "task-is-a-key" "30.1" '(?:[Tt]a|[Dd]i|' '(?:[Dd]i|'
-mutate "escape-is-a-word" "51.4" '[^A-Za-z0-9%\\^' '[^A-Za-z%\\^'
+mutate "escape-is-a-word" "51.4" '[^A-Za-z0-9%\\\x1b#]' '[^A-Za-z%\\\x1b#]'
 mutate "hex-letters-are-a-word" "52.2" '\\(?![xuUcN])' '\\'
 mutate "line-start-is-not-a-word" "52.5" '|\\[nrt]|' '|'
 mutate "failed-scan-is-clean" "47" '[ "$scanned" = 11 ] ||' '[ "$scanned" != 10 ] ||'
@@ -202,7 +202,8 @@ mutate "marks-are-deleted-in-list" "53.7" '"[\u0001\u0002]"; " "' '"[\u0001\u000
 mutate "pem-not-looked-for" "53.8" '    exit 10 if /-----BEGIN' '    0 if /-----BEGIN'
 mutate "pem-mention-is-a-key" "53.9" '.{0,200}?[A-Za-z0-9+\/]{20}/s;' '/;'
 mutate "ascii-names-only" "53.12" '(?<![A-Za-z0-9_])$q(?![A-Za-z0-9_])' '\b$q\b'
-mutate "header-eats-next-item" "54.6" '\s*:\s*[^\s\x02]+(' '\s*:\s*\S+('
+mutate "header-eats-next-item" "54.6" '\s*:[ \t]*\S+(' '\s*:\s*\S+('
+mutate "one-letter-name" "53.14" ' && !/\A[\xC0-\xFF][\x80-\xBF]+\z/' ''
 mutate "fence-across-items" "54.2" '(?:(?!\x02).)*?```/ /gs' '.*?```/ /gs'
 mutate "handoff-on-one-line" "54.4" 'Claude session:
 $mark$one' 'Claude session: $one'
