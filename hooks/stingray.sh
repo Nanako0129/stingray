@@ -587,8 +587,8 @@ redact_text() {
     # Before those rules, which took this header and left the key. One with no key
     # after it is only a mention; a long name after that has no digit in it.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
-    s/\b(Bearer|Basic)\s+(?!Authorization\b)[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
+    s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
     tr/\x03/ /;
