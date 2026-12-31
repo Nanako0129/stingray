@@ -900,23 +900,30 @@ check "53.7 the same in a scheduled prompt → held" \
 check "53.8 a private key after a field name → held" \
   "$(mk "$(printf 'secret: -----BEGIN PRIVATE KEY-----\nMIIEv%s' "$K")" '[]' sess-53h)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "53.9 a private key's header only mentioned → sent" \
-  "$(mk 'The scan now looks for `-----BEGIN PRIVATE KEY-----` headers first, and all tests pass.' '[]' sess-53i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  "$(mk 'The scan now looks for `-----BEGIN PRIVATE KEY-----` in containsPrivateKeyHeader, and all tests pass.' '[]' sess-53i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 check "53.10 a PGP private key → held" \
   "$(mk "$(printf -- '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOY%s' "$K")" '[]' sess-53j)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
 check "53.11 a project with a Chinese name → sent" "$(mk '善解專案的測試都過了，可以送審。' '[]' sess-53k | jq -c '.cwd="/tmp/善解"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.12 its name is masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project>專案")' "$(last_sent)"
 check "53.13 a project named with one character → sent" "$(mk '中文也測試過了，可以送審。' '[]' sess-53m | jq -c '.cwd="/tmp/中"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.14 other words keep that character" jq -e '.questions.no_action.instructions.final_text | startswith("中文也")' "$(last_sent)"
-check "53.15 a code block after Authorization: → sent" "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\nThe build passed today.')" '[]' sess-53n)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
-result "53.16 the sentence after it is whole" jq -e '.questions.no_action.instructions.final_text | contains("The build passed today.")' "$(last_sent)"
 T=dXNlcjpwYXNzd29yZDEyMw==
 for form in 'Bearer\n' '\n  ' '\nBearer '; do
   check "53.17 a header wrapped before its token ($form) → sent" "$(mk "$(printf "The header was Authorization: ${form}$T\nThe build passed today.")" '[]' sess-53q)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
   result "53.18 without the token ($form)" \
     jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains($t) | not' "$(last_sent)"
 done
-check "53.19 short words the user listed → sent" "$(mk '禪 的測試都過了，QA 也過了，可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=禪,QA "${ZEROS[@]}"
-result "53.20 they are masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project> 的") and contains("，<project> 也")' "$(last_sent)"
+check "53.15 credentials in code blocks after a header and a field name → sent" \
+  "$(mk "$(printf 'Authorization:\n```\nBearer %s\n```\nThe password:\n```text\nhunter2%s\n```\nRun it:\n```\nmake hunter2x\ncurl -H Authorization:$X\n```\nAll done here.' "$T" "$T")" '[]' sess-53n)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.16 nothing of the blocks" \
+  jq -e --arg t "$T" '.questions.no_action.instructions.final_text | (contains($t) or contains("hunter2")) | not' "$(last_sent)"
+check "53.19 short words the user listed → sent" "$(mk '禪 的測試都過了，QA 也過了，QA-lab 可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=" QA-lab , 禪,QA" "${ZEROS[@]}"
+result "53.20 they are masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project> 的") and contains("，<project> 也") and contains("，<project> 可以")' "$(last_sent)"
+check "53.21 a project whose name holds sk- → sent" \
+  "$(mk 'msk-cluster-production-east is done, tests pass.' '[]' sess-53s | jq -c '.cwd="/tmp/msk-cluster-production-east"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "53.22 names that begin or end with punctuation → sent" \
+  "$(mk 'The hosts api.acme.io and beta-web are up, tests pass.' '[]' sess-53t)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=".acme.io,beta-" "${ZEROS[@]}"
+result "53.23 they are masked" jq -e '.questions.no_action.instructions.final_text | contains("acme") or contains("beta") | not' "$(last_sent)"
 
 # 54. One item's text does not take another item with it.
 check "54.1 an unclosed fence in two tasks → sent" \

@@ -579,16 +579,16 @@ redact_text() {
     # These two mark the items of the list, below. A space, not nothing, which
     # would join what stands around them: "a", \x01, "sk-..." read as "ask-...".
     tr/\x01\x02/  / if $kind eq "message";
-    # Looked for in a copy without code blocks, before any rule: a field name, a
-    # quote or a path took the header and left the key. A header with no key after
-    # it is only a mention.
-    (my $plain = $_) =~ s/```(?:(?!\x02).)*?```/ /gs;
-    exit 10 if $plain =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.{0,200}?[A-Za-z0-9+\/]{20}/s;
+    # Code blocks go first: the rules for headers and fields took an opening fence
+    # for the value, and what the block held was sent.
+    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
+    # Before those rules, which took this header and left the key. One with no key
+    # after it is only a mention; a long name after that has no digit in it.
+    exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
     s/\bAuthorization\s*:\s*[^\s\x02]+(\s+[^\s\x02]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
-    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
     s/^\s*>.*$/ /mg;                       # block quotes
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
@@ -597,18 +597,28 @@ redact_text() {
       && !m{\b[\w.-]+/[\w./-]+\.[A-Za-z0-9]{1,6}\b}                       # relative paths
       && !m{\b[\w-]+\.(?:rs|swift|py|ts|tsx|js|jsx|sh|json|toml|ya?ml|lock|md|c|h|cpp|go|rb|java|kt)\b}
     } split /^/m;
+    my @names = grep { length > 2 && !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
+    push @names, map { s/^\s+|\s+\z//gr } split /,/, ($words // "");
+    my $mask = sub {
+      # The longest first, or "acme" would be cut out of "acme-falcon".
+      for my $w (sort { length $b <=> length $a } grep { length } @_) {
+        # Not \b: the text is bytes, where a Chinese name has no word boundary. An
+        # end that is no letter needs none: ".acme.io" in "api.acme.io". A folder
+        # named with one Chinese character is left alone: it would be cut out of
+        # other words. One that the user listed is masked.
+        my $l = $w =~ /\A[A-Za-z0-9_]/ ? "(?<![A-Za-z0-9_])" : "";
+        my $r = $w =~ /[A-Za-z0-9_]\z/ ? "(?![A-Za-z0-9_])" : "";
+        my $q = quotemeta $w; s/$l$q$r/<project>/gi;
+      }
+    };
+    # A project named "msk-..." would hold every reply that names it.
+    $mask->(grep { /[A-Za-z0-9]sk-/i } @names);
     # Before the rules that replace a part of a word: "sk-proj-..." in a folder
     # named proj, or a key with a run of hex, was cut in two and its rest sent.
     exit 10 if secret($_);
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
-    my @names = grep { !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
-    for my $w ((grep { length > 2 } @names), grep { length } split /\s*,\s*/, ($words // "")) {
-      # Not \b: the text is bytes, where a Chinese name has no word boundary. A folder
-      # named with one such character is left alone: it would be cut out of other
-      # words. One that the user listed is masked.
-      my $q = quotemeta $w; s/(?<![A-Za-z0-9_])$q(?![A-Za-z0-9_])/<project>/gi;
-    }
+    $mask->(@names);
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
     if ($kind eq "message") {
       s/\n+\z//;
