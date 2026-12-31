@@ -252,7 +252,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 **未設定 key 時，stingray 什麼都不做。** 它會在每個 session 提醒一次。
 
-其他讓一輪沒被檢查的情況也一樣：key 被拒絕、HTTP 錯誤、逾時、回應無法解讀、內容疑似含有密鑰而沒送出，或狀態目錄無法寫入。Claude Code 會在 session 裡顯示訊息，每個 session 每種原因一次（狀態目錄無法寫入時沒有地方記錄，會每輪提醒）；`decisions.jsonl` 則每次都會留下一筆附 `reason` 的 `unavailable`。0.5.0 以前這些只寫到 stderr，而 hook 以 exit 0 結束時，Claude Code 不會顯示 stderr。在 Grok 底下不會顯示訊息，但紀錄照寫。
+其他讓一輪沒被檢查的情況也一樣：key 被拒絕、HTTP 錯誤、逾時、回應無法解讀、內容疑似含有密鑰而沒送出，狀態目錄無法寫入；形狀 3 還包括主程式（例如 Codex）不提供背景清單。Claude Code 會在 session 裡顯示訊息，每個 session 每種原因一次（狀態目錄無法寫入時沒有地方記錄，會每輪提醒）；`decisions.jsonl` 則每次都會留下一筆附 `reason` 的 `unavailable`。0.5.0 以前這些只寫到 stderr，而 hook 以 exit 0 結束時，Claude Code 不會顯示 stderr。在 Grok 底下不會顯示訊息，但紀錄照寫。
 
 想改用 toast 顯示這些訊息，並在一輪被攔下時也跳出 toast，可以加裝選用外掛：`claude plugin install stingray-toast@stingray`（見 [`plugin-toast`](plugin-toast/README.md)）。
 

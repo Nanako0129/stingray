@@ -424,7 +424,7 @@ fi
 # because neither list shows a message waiting for a reply. perl filters the
 # transcript first: on a 55 MB transcript it took 0.18–0.23s where grep -F took
 # 1.9–3.7s and jq over the whole file 0.75–1.0s, all under the same load.
-handoffs=""
+handoffs=""; ho_text=""
 shape3_ask=0; watch_ask_match=0
 if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
   case "$running" in *[!0-9]*) running=-1 ;; esac
@@ -432,7 +432,8 @@ if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
   # payload says, as it was before handoffs were counted. A missing handoffs.jq
   # is a broken install: that is a failure, so the count becomes unknown.
   if [ "$running" -ge 0 ] && [ -f "$transcript" ] && [ ! -f "$HERE/handoffs.jq" ]; then
-    running=-1
+    running=-1; log watch_unjudged "" false
+    tell install "handoffs.jq is missing, so promises to watch something are not being judged. Reinstall the plugin."
   elif [ "$running" -ge 0 ] && [ -f "$transcript" ]; then
     # A scan that fails leaves the count unknown, not zero: an unreadable file or
     # a record jq cannot parse must not turn a pending handoff into a block.
@@ -453,7 +454,15 @@ if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
               && !/"type":"(?:prompt_snapshot|deferred_tools_delta)"/) {
             exit 1 if ($kept += length) > 33554432; print }' "$transcript" 2>/dev/null \
         | jq -rs -f "$HERE/handoffs.jq" 2>/dev/null); then
-      while IFS= read -r one; do [ -n "$one" ] && running=$((running + 1)); done <<<"$handoffs"
+      # Not read from a here-string: bash writes that to a temporary file, and with
+      # nowhere to put one the hook ended in an error instead of a message.
+      set -f; IFS=$'\n'
+      for one in $handoffs; do
+        running=$((running + 1))
+        ho_text="$ho_text${ho_text:+
+| }awaiting a reply from another Claude session: $one"
+      done
+      unset IFS; set +f
     else
       # Recorded, because nothing else shows that shape 3 was skipped, and a
       # transcript too long to scan stays too long for the rest of the session.
@@ -469,6 +478,11 @@ if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
     [ "$running" -gt 0 ] && watch_ask_match=1
   fi
 fi
+
+# Codex, for one, passes no background list. Shape 3 then never runs, which
+# someone who switched it on would otherwise not find out.
+[ "${STINGRAY_SHAPE3:-}" = "1" ] && [ -z "$running" ] && tell no-background \
+  "the list of background work is not available here, so promises to watch something are not being judged."
 
 # ── Judged by Jev ─────────────────────────────────────────────────────────────
 # Selective mode stops here when neither of its checks has a question to ask:
@@ -569,7 +583,8 @@ redact_text() {
 # below (perl -CSD) died on the first one with "Malformed UTF-8 character (fatal)"
 # and printed nothing, and wrong_language was asked about an empty final_text. A
 # real zh-TW reply cut that way was blocked at 0.55 (2026-10-01). See case L11.
-redacted=$(printf '%s' "$last" | redact_text message)
+redacted=$(printf '%s' "$last" | redact_text message) \
+  || unavailable perl "unavailable — perl failed" "perl failed while removing private text, so no turn is being judged."
 
 # The language question sees language NAMES replaced by a placeholder. Asked
 # whether a reply is in 繁體中文, Jev reads a reply that merely mentions 簡體中文
@@ -658,11 +673,6 @@ fi
 [ -n "$bg_text" ] || bg_text="background list unavailable"
 # Only the session's name leaves the machine for a handoff, never the message.
 if [ -n "$handoffs" ]; then
-  ho_text=""
-  while IFS= read -r one; do
-    ho_text="$ho_text${ho_text:+
-| }awaiting a reply from another Claude session: $one"
-  done <<<"$handoffs"
   case "$bg_text" in
     "nothing running or scheduled") bg_text="$ho_text" ;;
     *) bg_text="$bg_text
@@ -783,14 +793,16 @@ esac
 # "-" stands for a score that is absent or outside [0,1]. A character allowlist
 # would admit "2" or "1.2.3", and a score of 2 clears any threshold: malformed
 # input must not be able to block.
-read -r got wl wc wm na bp <<<"$(printf '%s\n%s\n' "$body" "$out" | jq -rs '
+scores=$(printf '%s\n%s\n' "$body" "$out" | jq -rs '
   (.[1].answers) as $a
   | def score($q): (try $a[$q].noul catch null)
       | if type == "number" and . >= 0 and . <= 1 then tostring else "-" end;
   [ .[0].questions | keys[] as $q | score($q) != "-" ] as $ok
   | [ (if ($ok | all) then "all" elif ($ok | any) then "some" else "none" end),
       score("wrong_language"), score("watch_claim"), score("watch_mismatch"),
-      score("no_action"), score("broken_promise") ] | join(" ")' 2>/dev/null)"
+      score("no_action"), score("broken_promise") ] | join(" ")' 2>/dev/null)
+set -f; set -- $scores; set +f
+got=${1:-none}; wl=${2:--}; wc=${3:--}; wm=${4:--}; na=${5:--}; bp=${6:--}
 case "$got" in
   all) ;;
   some) tell partial "the judging service left some questions unanswered, so not every check is running." ;;
@@ -800,13 +812,16 @@ esac
 
 # Which scores reach the threshold, in one go. A missing score counts as 0, so
 # the other one of shapes 1 and 2 is still judged.
-read -r wl_hit wc_hit wm_hit fired score <<<"$(awk -v wl="${wl#-}" -v wc="${wc#-}" -v wm="${wm#-}" \
+hits=$(awk -v wl="${wl#-}" -v wc="${wc#-}" -v wm="${wm#-}" \
   -v a="${na/#-/0}" -v b="${bp/#-/0}" -v t="$TAU" 'BEGIN {
     f = "none"
     if (a >= t && a >= b) f = "no_action"
     else if (b >= t) f = "broken_promise"
     print (wl != "" && wl >= t) + 0, (wc != "" && wc >= t) + 0, (wm != "" && wm >= t) + 0, f, (a > b ? a : b)
-  }')"
+  }') && [ -n "$hits" ] \
+  || unavailable awk "unavailable — awk failed" "awk failed while comparing the scores, so no turn is being judged."
+set -f; set -- $hits; set +f
+wl_hit=$1; wc_hit=$2; wm_hit=$3; fired=$4; score=$5
 # The language first: one block per stop carries one instruction, and a reply
 # the user cannot read in their own language is the more basic failure of the
 # two. An answer that is absent or outside [0,1] leaves the language unjudged

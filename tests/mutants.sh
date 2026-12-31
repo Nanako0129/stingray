@@ -114,7 +114,7 @@ mutate "selective-sends-anyway" "15.1" \
 # message to an in-process subagent turns every subagent nudge into cover for
 # an empty promise (8.3).
 mutate "handoffs-ignored" "8.1" \
-  '[ -n "$one" ] && running=$((running + 1))' \
+  'running=$((running + 1))' \
   ':'
 mutate "answer-ignored" "8.2" \
   '| select(($answered[$snd.to] // -1) < $snd.k)' \
@@ -201,6 +201,8 @@ mutate "unusable-answer-silent" "36.2" '  *) unavailable malformed' '  *) : malf
 mutate "told-though-blocked" "39.5" '  else return; fi' '  fi'
 mutate "backslash-path" "44.1" 'names="${hook_cwd//\\//}"' 'names="$hook_cwd"'
 mutate "unread-input-silent" "43.1" '[ -n "$fields" ] || { session' 'true || { session'
+mutate "failed-perl-is-empty" "45.2" '|| unavailable perl' '|| : perl'
+mutate "no-background-unsaid" "45.6" '&& tell no-background' '&& : no-background'
 mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk; do' 'for c in jq; do'
 
 wait

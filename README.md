@@ -259,7 +259,7 @@ Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2,
 
 **Without an API key, stingray does nothing.** It says so once per session.
 
-The same goes for anything else that keeps a turn from being judged: a rejected key, an HTTP error, a timeout, an answer that cannot be read, a message held back because it looks like it holds a secret, or a state directory that cannot be written. Claude Code shows the message in the session, once per session and cause, or after every turn while the state directory cannot be written, since that is where it is noted. `decisions.jsonl` gets an `unavailable` record with a `reason` every time. Until 0.5.0 these went only to stderr, which Claude Code does not show for a hook that exits 0. Under Grok the message is not shown; the record is still written.
+The same goes for anything else that keeps a turn from being judged: a rejected key, an HTTP error, a timeout, an answer that cannot be read, a message held back because it looks like it holds a secret, a state directory that cannot be written, or, for shape 3, a host such as Codex that passes no list of background work. Claude Code shows the message in the session, once per session and cause, or after every turn while the state directory cannot be written, since that is where it is noted. `decisions.jsonl` gets an `unavailable` record with a `reason` every time. Until 0.5.0 these went only to stderr, which Claude Code does not show for a hook that exits 0. Under Grok the message is not shown; the record is still written.
 
 To see these as a toast, and one when a turn is sent back, install the optional companion: `claude plugin install stingray-toast@stingray` (see [`plugin-toast`](plugin-toast/README.md)).
 

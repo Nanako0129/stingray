@@ -784,6 +784,26 @@ check "44 Windows working directory → sent" \
 result "44.1 the project's name is masked" \
   jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproj") | not)' <(tail -n 1 "$TMP/captured-ZERO")
 
+# 45. The last silent ones: a tool that is there and fails, a file missing from
+#     the install, and a host that passes no background list.
+mkdir -p "$TMP/failing/perl" "$TMP/failing/awk"
+for c in perl awk; do printf '#!/bin/bash\nexit 3\n' >"$TMP/failing/$c/$c"; chmod +x "$TMP/failing/$c/$c"; done
+for c in perl awk; do
+  check "45.1 $c fails → pass" "$(mk "$NEUTRAL" '[]' "sess-45$c")" 0 "$c failed" \
+    PATH="$TMP/failing/$c:$PATH" STINGRAY=1 "${ZEROS[@]}"
+  result "45.2 the user is told about $c" said "$c failed"
+done
+mkdir -p "$TMP/partial/hooks"; cp "$HERE"/../hooks/* "$TMP/partial/hooks/"; cp "$HERE/../questions.json" "$TMP/partial/"; rm "$TMP/partial/hooks/handoffs.jq"
+KEEP_HOOK=$HOOK; HOOK="$TMP/partial/hooks/stingray.sh"
+check "45.3 handoffs.jq missing → pass" "$(ho_mk "$TMP/ho-answered.jsonl" sess-45h)" 0 "-" STINGRAY_SHAPE3=1 STINGRAY=1 "${CLAIMS[@]}"
+HOOK=$KEEP_HOOK
+result "45.4 the user is told about handoffs.jq" said "handoffs.jq is missing"
+check "45.5 SHAPE3 on, no background list → pass" "$(mk "$WATCH_PLAIN" '[]' sess-45b | jq -c 'del(.background_tasks)')" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+result "45.6 the user is told shape 3 does not run" said "list of background work is not available"
+result "45.7 the hook uses no here-string or here-document" \
+  bash -c '! grep -vE "^[[:space:]]*#" "$1" | grep -q "<<"' _ "$HOOK"
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

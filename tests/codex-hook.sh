@@ -56,7 +56,8 @@ payload() {
 # Absent background state is unknown: no false "nothing is running" block.
 out=$(payload "I'll keep monitoring the CI build until it finishes." null |
   bash "$ROOT/hooks/stingray-codex.sh")
-[ -z "$out" ] || { echo "codex-hook: missing background state was treated as empty" >&2; exit 1; }
+printf '%s' "$out" | jq -se 'length == 1 and .[0].decision == null and (.[0].systemMessage | contains("background work"))' >/dev/null || {
+  echo "codex-hook: missing background state was treated as empty, or not said" >&2; exit 1; }
 
 out=$(payload "I'll keep monitoring the CI build until it finishes." '[]' |
   bash "$ROOT/hooks/stingray-codex.sh")
