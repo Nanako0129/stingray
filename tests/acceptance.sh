@@ -62,6 +62,9 @@ check() {
   fi
 }
 
+# The last request the ZERO stub received, as a file name. Not <(tail ...): bash
+# 3.2, the one macOS ships, closes that before a function that runs a pipe reads it.
+last_sent() { tail -n 1 "$TMP/captured-ZERO" >"$TMP/last-sent" 2>/dev/null; printf '%s' "$TMP/last-sent"; }
 # The same for a case that is not one call of the hook. result <name> <command...>:
 # passes when the command succeeds.
 result() {
@@ -567,7 +570,7 @@ check "22.2 plain HTTP to another host → refused" "$(mk "$NEUTRAL" '[]' sess-2
 check "22.3 5 KB reply → sent" "$(mk "$(printf 'word %.0s' $(seq 1 1000)) end." '[]' sess-22c)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "22.4 cut to 2,400 bytes" \
-  jq -e '.questions.no_action.instructions.final_text | utf8bytelength | . > 2300 and . <= 2400' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.final_text | utf8bytelength | . > 2300 and . <= 2400' "$(last_sent)"
 
 # 23. A score outside [0,1] is no answer, for shape 3 and the language as well
 #     as for shapes 1 and 2 (network.sh B3): 2 clears every threshold. The other
@@ -620,7 +623,7 @@ result "27.1 same qset_hash as the first" \
 check "28 transcript with an earlier turn → sent" \
   "$(mk "$NEUTRAL" '[]' sess-28 | jq -c --arg t "$TMP/two-turns.jsonl" '.transcript_path=$t')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "28.1 only this turn's tools are listed" \
-  jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.tools == "1 call(s): Read"' "$(last_sent)"
 
 # 29. The project's language, from a subdirectory. cwd is where the session has
 #     cd'd to; CLAUDE_PROJECT_DIR is where it started and where settings are read.
@@ -630,7 +633,7 @@ check "29 language set in the project, cwd in a subdirectory → asked" \
   "$(mk "$NEUTRAL$NEUTRAL" '[]' sess-29 | jq -c --arg c "$TMP/langproj/src" '.cwd=$c')" 0 "-" \
   STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$TMP/cfg-en" CLAUDE_PROJECT_DIR="$TMP/langproj" "${ZEROS[@]}"
 result "29.1 asked about the project's language, not the user's" \
-  jq -e '.questions.wrong_language.instructions.language | contains("zh-TW")' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.wrong_language.instructions.language | contains("zh-TW")' "$(last_sent)"
 
 # 30. The secret scan and words that end in "sk". The second message puts a key
 #     right after a line break, which the scan sees as the letter n.
@@ -671,21 +674,21 @@ check "32.2 one item names a file → sent" \
   "$(mk "$NEUTRAL" '[{"id":"b","type":"shell","status":"running","description":"Run tests/acceptance.sh"},{"id":"a","type":"agent","status":"running","description":"Fresh verifier"}]' sess-32b)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.3 the other item still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' "$(last_sent)"
 check "32.6 a description that begins with > → sent" \
   "$(mk "$NEUTRAL" '[{"id":"a","type":"shell","status":"running","description":"> 90% coverage watch"},{"id":"b","type":"shell","status":"running","description":"Build"}]' sess-32f)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.7 the whole list, as written" \
-  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background == "running: > 90% coverage watch | running: Build"' "$(last_sent)"
 { ho_send toolu_A win-check "$HO_CROSS"; ho_send toolu_B "fix stingray.sh now" "$HO_CROSS"; } >"$TMP/ho-names.jsonl"
 check "32.8 one handoff names a file → sent" "$(ho_mk "$TMP/ho-names.jsonl" sess-32h)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "32.9 the other handoff still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("session: win-check") and (contains("stingray.sh") | not)' "$(last_sent)"
 git init -q "$TMP/checkout2" && git -C "$TMP/checkout2" remote add origin https://example.invalid/me/secretproduct.git
 check "32.4 session moved out of its project → sent" "$(mk "Done with secretproduct, all tests pass." '[]' sess-32d)" 0 "-" \
   STINGRAY=1 CLAUDE_PROJECT_DIR="$TMP/checkout2" "${ZEROS[@]}"
 result "32.5 the project's repository name is still masked" \
-  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' "$(last_sent)"
 
 # 33. A long scheduled prompt does not use up the hook's 10 seconds. 20 KB took
 #     bash 3.2 about a minute.
@@ -694,7 +697,7 @@ t33=$SECONDS
 check "33 20 KB scheduled prompt → sent" "$LONG_CRON" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "33.1 in under 5 seconds" [ $((SECONDS - t33)) -lt 5 ]
 result "33.2 the background sent is cut to 6,000 bytes" \
-  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' "$(last_sent)"
 
 # 34. Not judging is said where the user sees it: a systemMessage on stdout, once
 #     per session and cause, and a record in decisions.jsonl every time.
