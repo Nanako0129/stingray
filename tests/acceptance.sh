@@ -926,6 +926,10 @@ check "53.27 such a name after a hyphen, and a longer one → sent" \
 result "53.28 both are masked whole" jq -e '.questions.no_action.instructions.final_text == "Merged fix-<project>; <project> is next."' "$(last_sent)"
 check "53.29 a token in a block that is never closed → sent" "$(mk "$(printf 'All done here.\nAuthorization:\n```\nBearer %s' "$T")" '[]' sess-53x)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.30 without the token" jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains($t) | not' "$(last_sent)"
+check "53.31 a listed name in a task- branch, and Basic before the header → sent" \
+  "$(mk "Merged task-acme-falcon-migration, tests pass. It sends Basic Authorization: $T" '[]' sess-53y)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=acme-falcon "${ZEROS[@]}"
+result "53.32 neither the name nor the token" \
+  jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains("task-<project>-migration") and (contains($t) | not)' "$(last_sent)"
 check "53.25 a sentence after a code block that follows a header or a field → sent" \
   "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\n要我繼續部署嗎？\npassword:\n```\nx\n```\nThe-build passed today.')" '[]' sess-53v)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "53.26 both sentences are whole" \

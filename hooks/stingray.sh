@@ -587,7 +587,7 @@ redact_text() {
     # Before those rules, which took this header and left the key. One with no key
     # after it is only a mention; a long name after that has no digit in it.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
-    s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
+    s/\b(Bearer|Basic)\s+(?!Authorization\b)[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
@@ -603,6 +603,7 @@ redact_text() {
     my @names = grep { length > 2 && !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
     push @names, map { s/^\s+|\s+\z//gr } split /,/, ($words // "");
     my $mask = sub {
+      my $step = shift;
       # The longest first, or "acme" would be cut out of "acme-falcon".
       for my $w (sort { length $b <=> length $a } grep { length } @_) {
         # Not \b: the text is bytes, where a Chinese name has no word boundary. An
@@ -612,19 +613,21 @@ redact_text() {
         my $l = $w =~ /\A[A-Za-z0-9_]/ ? "(?<![A-Za-z0-9_])" : "";
         my $r = $w =~ /[A-Za-z0-9_]\z/ ? "(?![A-Za-z0-9_])" : "";
         my $q = quotemeta $w;
-        # A whole key is stepped over: "sk-task-runner-<secret>" in a folder named
-        # task-runner has to reach the scan as it is.
-        s/(sk-[A-Za-z0-9_-]{16,})|$l$q$r/defined $1 ? $1 : "<project>"/gie;
+        # Before the scan a whole key is stepped over: "sk-task-runner-<secret>" in
+        # a folder named task-runner has to reach it as it is. Not after the scan,
+        # where the "sk-" of "task-acme" is left and is no key.
+        if ($step) { s/(sk-[A-Za-z0-9_-]{16,})|$l$q$r/defined $1 ? $1 : "<project>"/gie }
+        else       { s/$l$q$r/<project>/gi }
       }
     };
     # A project named "msk-..." would hold every reply that names it.
-    $mask->(grep { /[A-Za-z0-9]sk-/i } @names);
+    $mask->(1, grep { /[A-Za-z0-9]sk-/i } @names);
     # Before the rules that replace a part of a word: "sk-proj-..." in a folder
     # named proj, or a key with a run of hex, was cut in two and its rest sent.
     exit 10 if secret($_);
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
-    $mask->(@names);
+    $mask->(0, @names);
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
     if ($kind eq "message") {
       s/\n+\z//;
