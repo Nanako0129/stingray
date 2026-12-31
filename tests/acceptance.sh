@@ -966,7 +966,7 @@ done
 #     so only the redaction keeps it in.
 n56=0
 cred() {  # cred <message, with %T% for the token>
-  n56=$((n56 + 1))
+  n56=$((n56 + 1)); : >"$TMP/captured-ZERO"   # so that no earlier request is read
   check "56.$n56 $(printf '%s' "$1" | tr '\n' ' ' | cut -c1-44) → sent" "$(mk "Done, all tests pass.
 ${1//%T%/$T}" '[]' "sess-56-$n56")" 0 "-" STINGRAY=1 "${ZEROS[@]}"
   result "56.$n56.1 without the token" jq -e --arg t "$T" '.questions.no_action.instructions.final_text
@@ -990,9 +990,39 @@ cred '````md
 deploy %T%
 ```
 ````'
-cred 'Run this:
+cred '**client_secret:** %T%'
+cred '| password | %T% |'
+cred 'Authorization: Digest realm="My App", response="%T%"'
+kept() {  # kept <label> <message> <what must still be in it, or the whole>
+  : >"$TMP/captured-ZERO"
+  check "57.$1 → sent" "$(mk "$2" '[]' "sess-57-${1%% *}")" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "57.${1%% *}.1 kept" jq -e --arg w "$3" '.questions.no_action.instructions.final_text | contains($w)' "$(last_sent)"
+}
+kept '1 a compiler underline inside a block' 'Checked:
 ```
-deploy %T%'
+foo(bar)
+~~~~~~
+error TS1
+```
+Now I will push the fix.' 'Now I will push the fix.'
+kept '2 a lone ``` in a sentence' 'A ``` fence is used.
+```
+secretcode
+```
+Now I will push the fix.' 'Now I will push the fix.'
+result "57.3 and the block is gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '4 a block with CRLF' "$(printf '~~~\r\ncode\r\n~~~\r\nNow I will push the fix.')" 'Now I will push the fix.'
+kept '5 the sentence after a header' 'It sends Authorization: Bearer abc
+
+release-2027 is out, tests pass.' 'release-2027 is out'
+check "57.8 a task whose description is a ~~~ block → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn --arg d "$(printf '~~~sh\ndeploy %s\n~~~' "$T")" '[{id:"t",type:"shell",status:"running",description:$d},{id:"u",type:"shell",status:"running",description:"poll shard 1"}]')" sess-57-8)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "57.9 the block is gone, the other task is there" jq -e --arg t "$T" \
+  '.questions.no_action.instructions.background | (contains($t) | not) and contains("poll shard 1")' "$(last_sent)"
+# One token a word, not in a loop: 4,000 of them took over 12 s, more than the hook has.
+SECONDS=0
+check "57.6 4,000 words like tokens after bearer → sent" "$(mk "bearer $(printf 'abc123def456 %.0s' $(seq 1 4000))" '[]' sess-57-6)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "57.7 within 6 s" [ "$SECONDS" -le 6 ]
 check "56.12 a wrapped token of letters only → sent" "$(mk 'The header was Authorization:
   abcdefghijklmnopqrstuvwx' '[]' sess-56l)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "56.12.1 without the token" jq -e '.questions.no_action.instructions.final_text | contains("abcdefgh") | not' "$(last_sent)"

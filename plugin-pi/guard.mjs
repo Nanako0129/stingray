@@ -93,21 +93,27 @@ const HARD_SECRET_PATTERNS = Object.freeze([
   /\bGOOGLE_APPLICATION_CREDENTIALS\s*[:=]\s*["']?[^\s"'`]{4,}["']?/i,
   /"type"\s*:\s*"service_account"/,
   /"private_key_id"\s*:\s*"[0-9a-f]{20,}"/i,
-  /\b[a-z0-9._-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com\b/i,
+  // One character before the @ is enough; a run there took 2 s on 20 KB.
+  /[a-z0-9._-]@[a-z0-9-]+\.iam\.gserviceaccount\.com\b/i,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb):\/\/[^\s"'`<>)]+@[^\s"'`<>)]+/i,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss):\/\/[^\s"'`<>)]*[?&](?:password|passwd|pwd|auth|token)=[^\s&"'`<>)]+/i,
   /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/@"'`<>]{1,64}:[^\s/@"'`<>]{1,128}@[^\s"'`<>)]+/i,
   /\bAuthorization\s*:\s*(?:Bearer|Basic|Token|ApiKey)\s+\S{6,}/i,
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/,
-  // Any other header value or lower-case bearer. The token has a digit and a
-  // letter, so that prose about authorization is not one.
-  /\bauthorization["'*_\s]*[:=|][\s"'*|`]*(?:[\w-]+\s+)?(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/i,
-  /\bauthorization["'*_\s]*[:=|][\s"'*|`]*[\w-]+\s+[\w-]+=["\w]/i,
-  /\bbearer\s+(?=[^\s"']*\d)[A-Za-z0-9._~+/=-]{12,}/i,
+  // Any other header value, header parameters, and bearer in any case. The token
+  // has a digit and a letter of its own, so that prose, also Chinese prose with a
+  // number further on, is not one. Every run is bounded, as this blocks Pi's loop.
+  /\bauthorization["'*_\s\\]{0,9}[:=|][\s"'*|`\\]{0,9}(?:(?:bearer|basic|token|apikey|key|negotiate|hawk|digest)[\s:]{1,9})?(?=[A-Za-z._~+/=-]*\d)(?=[\d._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/i,
+  /\bauthorization["'*_\s\\]{0,9}[:=|][\s"'*|`\\]{0,9}(?:digest|hawk|oauth|aws4-hmac-sha256)\s{1,9}[\w-]{1,40}=/i,
+  /\bbearer["'*_\s:=|\\]{1,9}(?=[A-Za-z._~+/=-]*\d)(?=[\d._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{12,}/i,
 ]);
 
 const SUSPICIOUS_ASSIGNMENT_RE =
   /\b[A-Z0-9_]+_(?:KEY|TOKEN|SECRET)\b["']?\s*[:=]|(?:["'])?\b(?:[A-Z0-9_]*_)?(?:api[_-]?key|apikey|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|signing[_-]?key|aws[_-]?secret[_-]?access[_-]?key|session[_-]?token|token|credential|cookie|secret|password|passwd|pwd|dsn|connection[_-]?string|database[_-]?url)\b(?:["'])?\s*[:=]\s*(?:"[^"\n]{6,}"|'[^'\n]{6,}'|[^"'\s,;}\n]{6,})/i;
+
+// The same fields in bold or in a table, where the value has a digit in it.
+const MARKED_FIELD_RE =
+  /(?:token|secret|password|passwd|pwd|credentials?|api[_-]?key)["'*_\s]{0,9}[:=|]["'*\s]{0,9}(?=[^\s"',;}|]*\d)[^\s"',;}|]{6,}/i;
 
 const URL_RE =
   /\b(?:https?|ftp|ftps|sftp|ssh|git|ws|wss|file|s3|gs|az|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb|ldap|ldaps):\/\/[\x21-\x7e]+|\bwww\.[\x21-\x7e]+/gi;
@@ -434,7 +440,7 @@ function redactText(rawText, cwd) {
   // Drop lines containing suspicious assignments or filesystem paths/filenames.
   const keptLines = [];
   for (const line of s.split('\n')) {
-    if (SUSPICIOUS_ASSIGNMENT_RE.test(line)) {
+    if (SUSPICIOUS_ASSIGNMENT_RE.test(line) || MARKED_FIELD_RE.test(line)) {
       continue;
     }
     let hasPath = false;

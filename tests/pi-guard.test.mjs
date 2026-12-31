@@ -340,8 +340,25 @@ describe('conservative redaction and UTF-8 limit', () => {
     assert.match(sent('/tmp/中', '中文也測試過了，可以送審，接下來不需要其他動作。'), /中文也測試/);
   });
 
+  it('drops a line with a password in bold or in a table', () => {
+    for (const line of ['**password:** P@ss!w0rd2027', '| password | abc123def456 |']) {
+      const out = JSON.stringify(makeSampleBody({ text: `我已經完成了單元測試的更新與驗證，所有項目都通過。\n${line}\n不需要再執行其他動作。` }));
+      assert.equal(/w0rd2027|abc123def456/.test(out), false, line);
+      assert.match(out, /不需要再執行其他動作/);
+    }
+  });
+
+  it('scans 100 KB made to be slow within a second', () => {
+    for (const text of ['bearer ' + 'a.'.repeat(50000), 'authorization' + '*'.repeat(100000), 'authorization: digest ' + 'a-'.repeat(50000)]) {
+      const start = performance.now();
+      containsHardSecret(text);
+      assert.ok(performance.now() - start < 1000, text.slice(0, 24));
+    }
+  });
+
   it('does not take ordinary identifiers for keys', () => {
-    for (const name of ['the authorization: rule', 'the bearer tests of 2027', 'task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
+    for (const name of ['the authorization: rule', 'the bearer tests of 2027', '已改好 bearer authentication，共3個測試通過',
+      'Authorization: middleware，通過12項測試', 'Authorization: set timeout=30', 'authorization: see release-2027 notes', 'task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
       '\u001b[32mdisk-usage-monitor-daemon', '\u001b[2Ktask-queue-refactor-phase-two', 'main ^task-queue-refactor-phase-two', '\\nask-me-anything-page-two', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
       assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
     }
@@ -384,6 +401,7 @@ describe('conservative redaction and UTF-8 limit', () => {
       `${safePrefix} **Authorization:** abc123def456`,
       `${safePrefix} Authorization: Digest username="bob", response="abc"`,
       `${safePrefix} called with bearer supersecrettoken12345`,
+      `${safePrefix} **bearer:** supersecrettoken12345`,
       `${safePrefix}\0nullbyte`,
     ];
 
