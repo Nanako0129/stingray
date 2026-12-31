@@ -548,11 +548,17 @@ done
 # whole. After a digit, a % or the start of an escape the letters may be the end of
 # an encoded character (\uff1a, \x9a, %253A), and listing the encodings missed one
 # each time, which sent the key. Nothing is cut out of the text, since a key may
-# itself contain "desk-".
+# itself contain "desk-". The finished request (second argument) is JSON, and
+# stingray-codex.sh writes every Chinese character in it as an escape, so there
+# the escapes are undone.
 SECRET_SUB='
   sub secret {
-    my $t = shift;
+    my ($t, $json) = @_;
     return 1 if $t =~ /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/;
+    if ($json) {
+      $t =~ s/\\u001b/\x1b/gi;
+      $t =~ s/\\u[0-9a-f]{4}|\\(.)/($1 \/\/ "") eq "\\" ? "\\" : " "/gie;
+    }
     $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*(?!sk-)[A-Za-z]/ /gi;
     while ($t =~ /sk-[A-Za-z0-9_-]{16,}/g) {
       my $at = $-[0];
@@ -573,18 +579,16 @@ redact_text() {
     # These two mark the items of the list, below. A space, not nothing, which
     # would join what stands around them: "a", \x01, "sk-..." read as "ask-...".
     tr/\x01\x02/  / if $kind eq "message";
-    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
-    # Before the rules that take the header and leave the key: a field name before
-    # it, a quote, inline code, a path. A header with no key after it is only a mention.
-    exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.{0,200}?[A-Za-z0-9+\/]{20}/s;
-    # Past the end of the line only for what looks like a credential: the next line
-    # may be prose, and the next item of the list is not part of this one.
-    s/\bAuthorization\s*:\s*(?:Bearer|Basic|Digest|Token|ApiKey)\s+[^\s\x02]+/Authorization: <redacted>/gi;
-    s/\bAuthorization\s*:[ \t]*\n\s*[A-Za-z0-9._~+\/=-]{16,}(?!\S)/Authorization: <redacted>/gi;
-    s/\bAuthorization\s*:[ \t]*(?!<redacted>)\S+([ \t]+\S+)?/Authorization: <redacted>/gi;
+    # Looked for in a copy without code blocks, before any rule: a field name, a
+    # quote or a path took the header and left the key. A header with no key after
+    # it is only a mention.
+    (my $plain = $_) =~ s/```(?:(?!\x02).)*?```/ /gs;
+    exit 10 if $plain =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.{0,200}?[A-Za-z0-9+\/]{20}/s;
+    s/\bAuthorization\s*:\s*[^\s\x02]+(\s+[^\s\x02]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
+    s/```(?:(?!\x02).)*?```/ /gs;          # fenced code blocks (paired, within one item)
     s/^\s*>.*$/ /mg;                       # block quotes
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
@@ -599,7 +603,7 @@ redact_text() {
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
     my @names = grep { !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
-    for my $w (grep { length > 2 } @names, split /\s*,\s*/, ($words // "")) {
+    for my $w ((grep { length > 2 } @names), grep { length } split /\s*,\s*/, ($words // "")) {
       # Not \b: the text is bytes, where a Chinese name has no word boundary. A folder
       # named with one such character is left alone: it would be cut out of other
       # words. One that the user listed is masked.
@@ -788,7 +792,7 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 #
 # perl answers 10 for a secret and 11 for none. Anything else means that nothing
 # was scanned, and then nothing is sent.
-printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_) ? 10 : 11)' 2>/dev/null
+printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_, 1) ? 10 : 11)' 2>/dev/null
 scanned=$?
 [ "$scanned" = 11 ] || redact_failed "$scanned"
 
