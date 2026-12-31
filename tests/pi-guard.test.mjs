@@ -335,7 +335,8 @@ describe('conservative redaction and UTF-8 limit', () => {
   });
 
   it('does not take ordinary identifiers for keys', () => {
-    for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', 'SK-INVOICE-2026-000123-A']) {
+    for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
+      '\u001b[32mdisk-usage-monitor-daemon', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
       assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
     }
   });
@@ -362,6 +363,10 @@ describe('conservative redaction and UTF-8 limit', () => {
       `${safePrefix} ${['sk', 'proj', '1234567890abcdef1234567890'].join('-')}`,
       `${safePrefix} token%3D${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} {"msg":"key\\uff1a${['sk', 'abcdefghijklmnop1234'].join('-')}"}`,
+      `${safePrefix} b"\\xef\\xbc\\x9a${['sk', 'abcdefghijklmnop1234'].join('-')}"`,
+      `${safePrefix} b"\\xca${['sk', 'abcdefghijklmnop1234'].join('-')}"`,
+      `${safePrefix} token%253A${['sk', 'abcdefghijklmnop1234'].join('-')}`,
+      `${safePrefix} \u001b[A${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} \u001b[31m${['sk', 'abcdefghijklmnop1234'].join('-')}`,
       `${safePrefix} ${['sk', 'desk', 'prod', '9f8e7d6c5b4a3210'].join('-')}`,
       `${safePrefix} 金鑰：${['sk', 'abcdefghijklmnop1234'].join('-')}`,

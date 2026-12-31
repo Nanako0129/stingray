@@ -542,24 +542,23 @@ done
 # anything is cut, since a cut through a key leaves a piece no pattern knows, and
 # again on the finished request, which also carries tool names.
 #
-# sk- counts wherever it stands, except as the end of the words listed below;
-# "task-..." held every turn that named such a branch. The words are listed, not
-# what may come before a key: in JSON that can be the last letter of an escape
-# (\n, \uff1a), of a color code or of %3D, and each case missed is a key sent.
-# Those are blanked first, so none of them can be read as part of a word. \uXXXX
-# always, since a reply can quote JSON; \n and the like only in the finished
-# request (second argument), as in plain text a backslash is a backslash. Nothing else is altered, since a key may itself
-# contain "desk-"; each sk- is looked at where it stands.
+# sk- counts wherever it stands, unless the letters before it make a word that ends
+# in "sk": "task-..." held every turn that named such a branch. The word has to be
+# whole. After a digit, a % or the start of an escape the letters may be the end of
+# an encoded character (\uff1a, \x9a, %253A), and listing the encodings missed one
+# each time, which sent the key. Nothing is cut out of the text, since a key may
+# itself contain "desk-". In the finished request (second argument) the escapes of
+# JSON are undone, so that a line may begin with such a word.
 SECRET_SUB='
   sub secret {
     my ($t, $json) = @_;
     return 1 if $t =~ /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
     $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*(?!sk-)[A-Za-z]/ /gi;
-    $t =~ s/\\+u[0-9a-f]{4}|%[0-9a-f]{2}/ /gi;
-    $t =~ s/\\./ /g if $json;
+    $t =~ s/\\u[0-9a-f]{4}|\\(.)/($1 \/\/ "") eq "\\" ? "\\" : " "/gie if $json;
     while ($t =~ /sk-[A-Za-z0-9_-]{16,}/g) {
-      my $at = $-[0]; my $from = $at > 8 ? $at - 8 : 0;
-      return 1 unless substr($t, $from, $at - $from) =~ /(?:ta|di|ri|de|ma|fla|ca|ba|kio|whi|bri|fri|du|hu|tu|mu|ru|basili|asteri|obeli|tamari|(?<![a-z])a)\z/i;
+      my $at = $-[0];
+      my $before = $at > 64 ? "0" . substr($t, $at - 64, 64) : substr($t, 0, $at);
+      return 1 unless $before =~ /(?:\A|[^A-Za-z0-9%\\]|\\(?![xuUcN]))(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[])A|(?<!\\)a)\z/;
       pos($t) = $at + 3;
     }
     return 0;

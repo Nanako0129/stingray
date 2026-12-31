@@ -866,6 +866,14 @@ check "51.3 a word after a backslash → sent" "$(mk 'Built release\desk-booking
 check "51.4 a key after an escape in quoted JSON → held" "$(mk 'It printed {"msg":"key\uff1ask-abcdefghijklmnop1234"}' '[]' sess-51d)" 0 "payload held" \
   STINGRAY=1 "${ZEROS[@]}"
 
+# 52. However a character before a key is encoded, its last letters are not a word.
+check "52.1 a key after \\x9a → held" "$(mk 'It printed b"\xef\xbc\x9ask-abcdefghijklmnop1234"' '[]' sess-52a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.2 a key after \\xca → held" "$(mk 'It printed b"\xcask-abcdefghijklmnop1234"' '[]' sess-52b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.3 a key after %253A → held" "$(mk 'token%253Ask-abcdefghijklmnop1234' '[]' sess-52c)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.4 a key after cursor up → held" "$(mk "$(printf 'x \033[Ask-abcdefghijklmnop1234')" '[]' sess-52d)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.5 the words at a line start, in color, in a link and a path → sent" \
+  "$(mk "$(printf 'Merged:\ntask-queue-refactor-phase-two\nask-me-anything-page-two\n\033[32mdisk-usage-monitor-daemon\033[0m\n[subtask-runner-integration-tests] and src\\task-queue-refactor-two')" '[]' sess-52e)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

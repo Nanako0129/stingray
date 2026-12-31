@@ -73,9 +73,10 @@ const TOOL_ALLOWLIST = new Map([
 
 const HARD_SECRET_PATTERNS = Object.freeze([
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----/,
-  // As in hooks/stingray.sh: sk- counts wherever it stands, except as the end of
-  // one of these words, so that a key after a color code or %3D is caught too.
-  /(?:%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?<![Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari|(?<![A-Za-z])[Aa]))sk-[A-Za-z0-9_-]{16,}/,
+  // As in hooks/stingray.sh: sk- counts wherever it stands, unless the letters
+  // before it make a whole word that ends in "sk". After a digit, a % or the start
+  // of an escape they may be the end of an encoded character instead.
+  /(?<!(?:^|[^A-Za-z0-9%\\]|\\(?![xuUcN])|\[[0-9;]*m)(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[])A|(?<!\\)a))sk-[A-Za-z0-9_-]{16,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bglpat-[A-Za-z0-9_-]{16,}\b/,
