@@ -683,6 +683,8 @@ LONG_CRON=$(mk "$NEUTRAL" '[]' sess-33 | jq -c '.session_crons=[{id:"c",schedule
 t33=$SECONDS
 check "33 20 KB scheduled prompt → sent" "$LONG_CRON" 0 "-" STINGRAY=1 "${ZEROS[@]}"
 result "33.1 in under 5 seconds" [ $((SECONDS - t33)) -lt 5 ]
+result "33.2 the background sent is cut to 6,000 bytes" \
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5000 and . <= 6001' <(tail -n 1 "$TMP/captured-ZERO")
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

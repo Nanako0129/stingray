@@ -588,6 +588,11 @@ fi
 bg_text=$(printf '%s' "$bg_text" | redact_text \
   | perl -0777 -pe 's/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' \
   | tr '\n' ' ' | tr -d '\001')
+# A scheduled prompt has no length limit and this text goes into up to three
+# questions. The body goes to curl as one config line, whose length some versions
+# are said to limit (not measured; 1.3 MB passed on 8.7.1). Cut after redaction,
+# like the message.
+bg_text=$(printf '%s' "$bg_text" | head -c 6000)
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac

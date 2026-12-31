@@ -295,7 +295,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 資料遮蔽管線會移除 code fence、引用區塊、inline code 與 URL；整行刪除含有絕對路徑、相對路徑或檔名的文字；並遮蔽 commit SHA、issue 編號與專案名稱。專案名稱由 hook 所在目錄及 git remote URL 動態推導。對話中提及的周邊專案無法自動推知；若需遮蔽，請列入 `STINGRAY_REDACT_WORDS`。
 
-截斷處理發生在資料遮蔽**之後**。若先截斷再遮蔽，可能切斷 code fence 標記，破壞結構配對而導致程式碼區塊外洩。
+背景清單只取前 6,000 位元組。截斷處理發生在資料遮蔽**之後**。若先截斷再遮蔽，可能切斷 code fence 標記，破壞結構配對而導致程式碼區塊外洩。
 
 請求送出前會經過兩道憑證防護：
 1. 遮蔽管線第一階段移除 `Authorization` 標頭、獨立的 Bearer 或 Basic 權杖、名稱為 `api_key`、`auth_token`、`secret`、`password` 的欄位，以及 `github_pat_`。
