@@ -664,11 +664,11 @@ redact_text() {
     my $name = qr/(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?$sep|\x04\s{0,60}[:=|]/i;
     # The parameters of a header: joined by commas, and one of them such as only a
     # credential has. A sentence or the fields of a log line with response= stay.
-    my $pair = qr/[\w-]{1,40}=(?:\\?"[^"\n\x02\x03]*"|[^\s,"\x02\x03]+)/;
+    my $pair = qr/[\w-]{1,40}=(?:\\?"[^"\n\x02\x03]*"|[!#-+\--~]+)/;   # ASCII, as Chinese text may follow at once
     my $run = qr/(?:[ \t]{1,9}|[ \t]{0,9}\r?\n[ \t]{0,40})$pair(?:[ \t]{0,9},(?:[ \t]{0,9}|[ \t]{0,9}\r?\n[ \t]{0,40})$pair)*/;
     my $real = qr/(?<![\w-])(?:nonce|response|signature|cnonce|mac|oauth_\w+)=/i;
-    s/($auth[^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)($run)/$2 =~ $real ? "$1 <redacted>" : $&/gie;
-    s/(<redacted>)([^"=\n\x02\x03]{0,60}",)?($run)/$3 =~ $real ? $1 : $&/gie;
+    s/($auth[^\n\x02\x03]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)($run)/my ($all, $head, $list) = ($&, $1, $2); $list =~ $real ? "$head <redacted>" : $all/gie;   # a match inside clears $1
+    s/(<redacted>)([^"=\n\x02\x03]{0,60}",)?($run)/my ($all, $mark, $list) = ($&, $1, $3); $list =~ $real ? $mark : $all/gie;
     s/((?:<redacted>|$who|$auth)(?:$gap(?:token|key|oauth|$who)\b)?)(?:($gap)$tok|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     s/($name)(?:($gap?)$val|($far)$tok$end)/$1 . ($2 \/\/ $3) . "<redacted>"/gie;
     tr/\x03\x04/  /;

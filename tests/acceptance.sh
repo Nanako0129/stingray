@@ -1052,6 +1052,11 @@ kept '22 counts and dates after Tokens:' '- **Tokens**: 45,231 used, until 2027-
 | Password | SHA-256 | PBKDF2 |' '45,231 used, until 2027-01-15.'
 kept '23 a sentence with quotes and response= after a token' 'The call with Bearer abc12345def works now; next I will rerun it with "timeout=30" and check that response=ok.' 'next I will rerun it with "timeout=30" and check that response=ok.'
 kept '24 the fields of a log line' 'The log shows Bearer abc12345def, status=ok duration=35ms retries=0 response=ok. I will push it.' 'duration=35ms retries=0 response=ok. I will push it.'
+kept '25 Chinese text right after a parameter' '重跑後 Bearer abc12345def response=ok，接下來我會推送修正，並等待 CI 完成。
+The proxy sent **Authorization**: Digest nonce=n1, response=9f8e7d6c5b4a3210Zq and got 200.
+Fixed: Authorization: Digest username="bob", nonce="n1", response="9f8e7d6c5b4a3210Zq" is accepted.' '，接下來我會推送修正，並等待 CI 完成。'
+result "57.26 the label stays" jq -e '.questions.no_action.instructions.final_text | contains("**Authorization**: Digest <redacted> and got 200.")' "$(last_sent)"
+result "57.27 so does the mark" jq -e '.questions.no_action.instructions.final_text | contains("Fixed: Authorization: <redacted> is accepted.")' "$(last_sent)"
 kept '17 a name in backticks' 'The `acme_payments_secret`: rotated, tests pass.' 'rotated, tests pass.'
 result "57.18 the name is not sent" jq -e '.questions.no_action.instructions.final_text | contains("acme") | not' "$(last_sent)"
 kept '4 a block with CRLF' "$(printf '````\r\ncode\r\n```\r\n````\r\nNow I will push the fix.')" 'Now I will push the fix.'

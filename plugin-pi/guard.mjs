@@ -118,7 +118,7 @@ const gap = (name, least) => `(?=(?<${name}>${NEAR}{${least},80}))\\k<${name}>`;
 // On another line the token has to stand alone there, after a list mark at most.
 const FAR = `[\\s"'*_:=|,\`{}()[\\]\\\\<]{1,80}(?:(?<=[\\n ])(?:[-+]|\\d{1,2}\\.)[ \\t]{1,3})?`;
 const ALONE = '(?=[ \\t"\'`,;.)}\\]>]{0,24}(?:\\n|$))';
-const PAIR = String.raw`[\w-]{1,40}=(?:\\?"[^"\n]*"|[^\s,"]+)`;
+const PAIR = String.raw`[\w-]{1,40}=(?:\\?"[^"\n]*"|[!#-+\--~]+)`;
 const AUTHORIZATION = `(?<![A-Za-z0-9])authorization${LABEL_END}`;
 const FIELD = String.raw`(?:(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?${LABEL_END}|\x04\s{0,60}[:=|])`;
 // Header parameters are joined by commas, and one is such as only a credential has.
