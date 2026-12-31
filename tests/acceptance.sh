@@ -635,6 +635,8 @@ check "30.1 a task- name is not a key → sent" "$(mk "The branch task-queue-ref
   STINGRAY=1 "${ZEROS[@]}"
 check "30.2 a key at the start of a line → held" "$(mk "The key is
 sk-abcdefghijklmnop1234 now." '[]' sess-30b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "30.3 a key right after a full-width colon → held" "$(mk "金鑰：sk-abcdefghijklmnop1234" '[]' sess-30c)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
 
 # 31. A threshold awk cannot read as a number.
 check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
@@ -643,6 +645,9 @@ check "31.2 STINGRAY_TAU=50% at 0.6 → block" "$(mk "$NEUTRAL" '[]' sess-31b)" 
   STINGRAY=1 STINGRAY_TAU=50% "${JEV[@]}" "$(to "$NOACT_PORT")"
 check "31.3 a valid STINGRAY_TAU is kept → pass" "$(mk "$NEUTRAL" '[]' sess-31c)" 0 "-" \
   STINGRAY=1 STINGRAY_TAU=.8 "${JEV[@]}" "$(to "$NOACT_PORT")"
+
+check "31.4 STINGRAY_TAU=0.0 does not block everything → pass" "$(mk "$NEUTRAL" '[]' sess-31d)" 0 "-" \
+  STINGRAY=1 STINGRAY_TAU=0.0 "${ZEROS[@]}"
 
 # 32. The background list. A status nobody has listed is work under way, and an
 #     item redaction empties does not take the others with it.
@@ -653,7 +658,12 @@ check "32.2 one item names a file → sent" \
   "$(mk "$NEUTRAL" '[{"id":"b","type":"shell","status":"running","description":"Run tests/acceptance.sh"},{"id":"a","type":"agent","status":"running","description":"Fresh verifier"}]' sess-32b)" 0 "-" \
   STINGRAY=1 "${ZEROS[@]}"
 result "32.3 the other item still arrives" \
-  jq -e '.questions.no_action.instructions.background | contains("running: | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+  jq -e '.questions.no_action.instructions.background | contains("running: (description withheld) | running: Fresh verifier") and (contains("acceptance") | not)' <(tail -n 1 "$TMP/captured-ZERO")
+git init -q "$TMP/checkout2" && git -C "$TMP/checkout2" remote add origin https://example.invalid/me/secretproduct.git
+check "32.4 session moved out of its project → sent" "$(mk "Done with secretproduct, all tests pass." '[]' sess-32d)" 0 "-" \
+  STINGRAY=1 CLAUDE_PROJECT_DIR="$TMP/checkout2" "${ZEROS[@]}"
+result "32.5 the project's repository name is still masked" \
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproduct") | not)' <(tail -n 1 "$TMP/captured-ZERO")
 
 # 33. A long scheduled prompt does not use up the hook's 10 seconds. 20 KB took
 #     bash 3.2 about a minute.
