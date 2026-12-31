@@ -34,8 +34,9 @@ TIMEOUT="${STINGRAY_TIMEOUT:-6}"
 SECONDS=0   # time spent so far; the request is given less when it starts late
 TAU="${STINGRAY_TAU:-0.5}"
 # awk compares a value it cannot read as a number by its text, so "0,5" blocked
-# at a score of 0.1 and "50%" never blocked. Anything outside 0-1 takes the default.
-[[ "$TAU" =~ ^(0?\.[0-9]+|1(\.0*)?)$ ]] || TAU=0.5
+# at a score of 0.1 and "50%" never blocked. Zero blocks every
+# turn. Only a number above 0 and up to 1 is kept.
+[[ "$TAU" =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0*)?)$ ]] || TAU=0.5
 MAX_BLOCKS="${STINGRAY_MAX_BLOCKS:-3}"
 # User input. A non-integer would make the later -ge test error out, and since
 # that test is an if condition the hook would continue with no ceiling at all.
@@ -422,11 +423,15 @@ fi
 # discoverable from here, so that list is the only way to cover them.
 hook_cwd=$(j '.cwd')
 names="$(basename "${hook_cwd:-}" 2>/dev/null)"
+# Both where the session is and where it started: after a cd out of the project,
+# neither the project's folder nor its remote is found from cwd.
 [ -n "${CLAUDE_PROJECT_DIR:-}" ] && names="$names,$(basename "$CLAUDE_PROJECT_DIR")"
-if [ -d "${hook_cwd:-}" ]; then
-  origin=$(git -C "$hook_cwd" remote get-url origin 2>/dev/null)
+for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do
+  [ -n "$d" ] && [ -d "$d" ] || continue
+  origin=$(git -C "$d" remote get-url origin 2>/dev/null)
   [ -n "$origin" ] && names="$names,$(basename "${origin%.git}")"
-fi
+  [ "${CLAUDE_PROJECT_DIR:-}" = "${hook_cwd:-}" ] && break
+done
 [ -n "${STINGRAY_REDACT_WORDS:-}" ] && names="$names,$STINGRAY_REDACT_WORDS"
 
 # Known ceiling, measured on 50 real messages through this exact pipeline rather
@@ -561,7 +566,8 @@ fi
 # Redaction drops a whole line that holds a path or a file name, so each status,
 # description and separator is on its own: on one line, a single "Run
 # tests/acceptance.sh" erased every other item, and the list went out as
-# unavailable. tr joins them again below.
+# unavailable. An item left with no description says that it was withheld, so
+# that it does not read as work with nothing to it. tr joins the lines again.
 bg_text=$(printf '%s' "$input" | jq -r '
   if (.background_tasks | type) != "array" then empty else
   [ (.background_tasks[] | "\(.status):\n\(.description // "(no description)")"),
@@ -577,7 +583,8 @@ if [ -n "$handoffs" ]; then
 | $ho_text" ;;
   esac
 fi
-bg_text=$(printf '%s' "$bg_text" | redact_text | tr '\n' ' ')
+bg_text=$(printf '%s' "$bg_text" | redact_text \
+  | perl -0777 -pe 's/:[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' | tr '\n' ' ')
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
@@ -618,9 +625,10 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # question text; scanning only the redacted message left those uncovered while
 # the README claimed the outgoing bytes were scanned.
 # sk- needs something other than a letter or digit before it, or every
-# "task-..." and "disk-..." holds the request. \\[nrt] is the JSON escape of a
-# line break or tab, whose last character is a letter.
-if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[nrt])sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+# "task-..." and "disk-..." holds the request. A JSON escape before it counts as
+# well, although it ends in a letter or digit: \n, and under Codex, whose jq
+# writes every non-ASCII character that way, \uff1a for a full-width colon.
+if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4})sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
   echo "(stingray: payload held — secret pattern in outgoing request)" >&2
   exit 0
 fi
