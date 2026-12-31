@@ -252,7 +252,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 **未設定 key 時，stingray 什麼都不做。** 它會在每個 session 提醒一次。
 
-其他讓一輪沒被檢查的情況也一樣：key 被拒絕、HTTP 錯誤、逾時、回應無法解讀、內容疑似含有密鑰而沒送出，或狀態目錄無法寫入。Claude Code 會在 session 裡顯示訊息，每個 session 每種原因一次；`decisions.jsonl` 則每次都會留下一筆附 `reason` 的 `unavailable`。0.5.0 以前這些只寫到 stderr，而 hook 以 exit 0 結束時，Claude Code 不會顯示 stderr。在 Grok 底下不會顯示訊息，但紀錄照寫。
+其他讓一輪沒被檢查的情況也一樣：key 被拒絕、HTTP 錯誤、逾時、回應無法解讀、內容疑似含有密鑰而沒送出，狀態目錄無法寫入；形狀 3 還包括主程式（例如 Codex）不提供背景清單。Claude Code 會在 session 裡顯示訊息，每個 session 每種原因一次（狀態目錄無法寫入時沒有地方記錄，會每輪提醒）；`decisions.jsonl` 則每次都會留下一筆附 `reason` 的 `unavailable`。0.5.0 以前這些只寫到 stderr，而 hook 以 exit 0 結束時，Claude Code 不會顯示 stderr。在 Grok 底下不會顯示訊息，但紀錄照寫。
 
 想改用 toast 顯示這些訊息，並在一輪被攔下時也跳出 toast，可以加裝選用外掛：`claude plugin install stingray-toast@stingray`（見 [`plugin-toast`](plugin-toast/README.md)）。
 
@@ -299,11 +299,11 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 資料遮蔽管線會移除 code fence、引用區塊、inline code 與 URL；整行刪除含有絕對路徑、相對路徑或檔名的文字；並遮蔽 commit SHA、issue 編號與專案名稱。專案名稱由 hook 所在目錄及 git remote URL 動態推導。對話中提及的周邊專案無法自動推知；若需遮蔽，請列入 `STINGRAY_REDACT_WORDS`。
 
-背景清單只取前 6,000 位元組。截斷處理發生在資料遮蔽**之後**。若先截斷再遮蔽，可能切斷 code fence 標記，破壞結構配對而導致程式碼區塊外洩。
+背景清單超過 6,000 位元組時，會把每一項截短到放得下。截斷處理發生在資料遮蔽**之後**。若先截斷再遮蔽，可能切斷 code fence 標記，破壞結構配對而導致程式碼區塊外洩。
 
 請求送出前會經過兩道憑證防護：
 1. 遮蔽管線第一階段移除 `Authorization` 標頭、獨立的 Bearer 或 Basic 權杖、名稱為 `api_key`、`auth_token`、`secret`、`password` 的欄位，以及 `github_pat_`。
-2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。只是以 `sk` 結尾的字（例如 `task-…`）不算。一旦命中即刻取消發送，該對話輪次正常結束。
+2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。常見的以 `sk` 結尾的字（例如 `task-…`、`disk-…`）不算。文字在截斷之前也會先掃描一次。掃不出來的情況：金鑰直接黏在這些字後面（`tasksk-…`）、金鑰斷成兩行，只有 `BEGIN` 那行單獨放在程式碼區塊裡的私鑰，以及沒有關閉的程式碼區塊裡的密碼或權杖。一旦命中即刻取消發送，該對話輪次正常結束。
 
 ### 檢視實際送出的內容
 

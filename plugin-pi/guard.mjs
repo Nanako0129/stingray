@@ -73,7 +73,10 @@ const TOOL_ALLOWLIST = new Map([
 
 const HARD_SECRET_PATTERNS = Object.freeze([
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----/,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/,
+  // As in hooks/stingray.sh: sk- counts wherever it stands, unless the letters
+  // before it make a whole word that ends in "sk". After a digit, a % or the start
+  // of an escape they may be the end of an encoded character instead.
+  /(?<!(?:^|[^A-Za-z0-9%\\\x1b#]|\\(?![xuUcN])|\\u00(?:[01][0-9a-f]|7f)|#(?!x)|\\[nrt]|\[[0-9;?]+[A-Za-z])(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[^b])A|(?<![\\^])a))sk-[A-Za-z0-9_-]{16,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bglpat-[A-Za-z0-9_-]{16,}\b/,
@@ -234,7 +237,7 @@ function loadVettedQuestions() {
   }
 }
 
-function containsHardSecret(text) {
+export function containsHardSecret(text) {
   for (const pattern of HARD_SECRET_PATTERNS) {
     if (pattern.test(text)) {
       return true;
@@ -369,7 +372,9 @@ function extractCwdBasename(cwd) {
 
 function maskCwdBasename(text, cwd) {
   const base = extractCwdBasename(cwd);
-  if (base.length <= 2) {
+  // More than two bytes and more than one character, as in hooks/stingray.sh:
+  // a Chinese name of two characters is a name.
+  if (Buffer.byteLength(base) <= 2 || [...base].length < 2) {
     return text;
   }
   const escaped = escapeRegExp(base);

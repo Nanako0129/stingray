@@ -259,7 +259,7 @@ Every check calls TypeSafe System One (`jev-1.16.0` by default): shapes 1 and 2,
 
 **Without an API key, stingray does nothing.** It says so once per session.
 
-The same goes for anything else that keeps a turn from being judged: a rejected key, an HTTP error, a timeout, an answer that cannot be read, a message held back because it looks like it holds a secret, or a state directory that cannot be written. Claude Code shows the message in the session, once per session and cause. `decisions.jsonl` gets an `unavailable` record with a `reason` every time. Until 0.5.0 these went only to stderr, which Claude Code does not show for a hook that exits 0. Under Grok the message is not shown; the record is still written.
+The same goes for anything else that keeps a turn from being judged: a rejected key, an HTTP error, a timeout, an answer that cannot be read, a message held back because it looks like it holds a secret, a state directory that cannot be written, or, for shape 3, a host such as Codex that passes no list of background work. Claude Code shows the message in the session, once per session and cause, or after every turn while the state directory cannot be written, since that is where it is noted. `decisions.jsonl` gets an `unavailable` record with a `reason` every time. Until 0.5.0 these went only to stderr, which Claude Code does not show for a hook that exits 0. Under Grok the message is not shown; the record is still written.
 
 To see these as a toast, and one when a turn is sent back, install the optional companion: `claude plugin install stingray-toast@stingray` (see [`plugin-toast`](plugin-toast/README.md)).
 
@@ -306,11 +306,11 @@ User prompts sent to Claude are never transmitted. Tool arguments, file contents
 
 Redaction strips fenced code, block quotes, inline code spans, and URLs. It drops any line containing absolute paths, relative paths, or filenames, and masks commit SHAs, issue numbers, and project names. Project names are derived dynamically from the local working directory and git remote URL. Mentioned sibling projects cannot be inferred automatically; list them in `STINGRAY_REDACT_WORDS` if masking is required.
 
-The background list is cut to its first 6,000 bytes. Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
+A background list over 6,000 bytes has its items shortened to fit. Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
 
 Before transmission, outbound bytes pass through two credential checks:
 1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`.
-2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. A word that merely ends in `sk`, such as `task-…`, does not count. Any match cancels the request and lets the turn proceed untouched.
+2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Common words that end in `sk`, such as `task-…` and `disk-…`, do not count. The text is scanned before it is cut as well. Not caught: a key written straight after one of those words (`tasksk-…`), one broken over two lines, a private key whose `BEGIN` line stands alone in a code block, and a password or token in a code block that is never closed. Any match cancels the request and lets the turn proceed untouched.
 
 ### Inspecting wire payloads
 

@@ -89,15 +89,15 @@ mutate "running-ignored" "8 " \
 # turns shape 3 into "block whenever a promise is judged"; case 9 is the only
 # thing standing between that and a wrong block on ordinary turns.
 mutate "absent-key-is-empty" "9 " \
-  '[ "$(printf '"'"'%s'"'"' "$input" | jq '"'"'(.background_tasks | type) == "array"'"'"' 2>/dev/null)" = "true" ]' \
-  'true'
+  'if (.background_tasks | type) != "array" then empty else' \
+  'if false then empty else .background_tasks //= [] |'
 
 # Mutant 3 — background_tasks: null read as "nothing is running". has() is true
 # for null and [ .[]? ] over null counts zero, so reverting the type check to a
 # presence check reopens the same hole through a different door.
 mutate "null-is-empty-array" "16" \
-  "[ \"\$(printf '%s' \"\$input\" | jq '(.background_tasks | type) == \"array\"' 2>/dev/null)\" = \"true\" ]" \
-  "[ \"\$(printf '%s' \"\$input\" | jq 'has(\"background_tasks\")' 2>/dev/null)\" = \"true\" ]"
+  'if (.background_tasks | type) != "array" then empty else' \
+  'if has("background_tasks") | not then empty else .background_tasks //= [] |'
 
 # Mutant 4 — selective mode sends with nothing to ask. With the background list
 # unreadable shape 3 has no count to act on, and the exit before the request
@@ -114,7 +114,7 @@ mutate "selective-sends-anyway" "15.1" \
 # message to an in-process subagent turns every subagent nudge into cover for
 # an empty promise (8.3).
 mutate "handoffs-ignored" "8.1" \
-  '[ -n "$handoffs" ] && running=$((running + $(printf '"'"'%s\n'"'"' "$handoffs" | grep -c .)))' \
+  'running=$((running + 1))' \
   ':'
 mutate "answer-ignored" "8.2" \
   '| select(($answered[$snd.to] // -1) < $snd.k)' \
@@ -135,8 +135,8 @@ mutate "failed-scan-is-none" "8.5" \
 # The handoff scan limited to a tail again (8.7), and the scan without its time
 # limit (8.8).
 mutate "handoffs-tail-only" "8.7" \
-  '"$transcript_file" 2>/dev/null \' \
-  '<(tail -c "$TAIL_BYTES" "$transcript_file" | sed 1d) 2>/dev/null \'
+  '"$transcript" 2>/dev/null \' \
+  '<(tail -c "$TAIL_BYTES" "$transcript" | sed 1d) 2>/dev/null \'
 mutate "scan-uncapped" "8.8" \
   'alarm 3 }' \
   '}'
@@ -146,7 +146,7 @@ mutate "request-not-shortened" "8.9" \
   '--max-time "$curl_max"' \
   '--max-time "$TIMEOUT"'
 mutate "unreadable-is-none" "8.11" \
-  '[ -r "$transcript_file" ] || exit 1' \
+  '[ -r "$transcript" ] || exit 1' \
   ':'
 mutate "jq-input-unbounded" "8.12" \
   'exit 1 if ($kept += length) > 33554432; print' \
@@ -154,9 +154,7 @@ mutate "jq-input-unbounded" "8.12" \
 
 # Mutant 9 — the byte cut left as it was. A cut inside a character reaches the
 # language mask, which dies on it; case L11 is cut exactly there.
-mutate "cut-splits-char" "L11" \
-  ' | perl -0777 -pe '"'"'s/\A[\x80-\xBF]{1,3}//'"'"'' \
-  ''
+mutate "cut-splits-char" "L11" 's/\A[\x80-\xBF]{1,3}//;' ''
 
 # Mutant 10 — the request body back in curl's arguments, where Windows converts
 # it to the system code page. Nothing else fails on Linux or macOS; case L12.1
@@ -171,39 +169,70 @@ mutate "key-in-argv" "L12.1" \
 # Mutants for cases 20–28. Every one of these passed all the suites until
 # 2026-12-31, the first two with STINGRAY=1 never blocking on shapes 1 and 2.
 mutate "off-still-sends" "1 " '[ "$MODE" = "off" ] && exit 0' ':'
-mutate "reentry-ignored" "2 " '[ "$(j '"'.stop_hook_active'"')" = "true" ] && exit 0' ':'
+mutate "reentry-ignored" "2 " '[ "$reentry" = "true" ] && exit 0' ':'
 mutate "jev-never-blocks" "20.1" 'if [ "$jev_blocks" = "1" ]; then' 'if false; then'
-mutate "broken-promise-dead" "20.2" 'else if (b >= t) print' 'else if (0) print'
+mutate "broken-promise-dead" "20.2" 'else if (b >= t) f =' 'else if (0) f ='
 mutate "tau-strict" "20.1" 'STINGRAY_TAU:-0.5' 'STINGRAY_TAU:-0.9'
 mutate "tau-loose" "20.3" 'STINGRAY_TAU:-0.5' 'STINGRAY_TAU:-0.3'
-mutate "abs-path-sent" "21.1" 'next if m{(?:/Users/' 'next if 0 && m{(?:/Users/'
-mutate "rel-path-sent" "21.2" 'next if m{\b[\w.-]+/[\w./-]+' 'next if 0 && m{\b[\w.-]+/[\w./-]+'
-mutate "secret-scan-off" "22.1" "if printf '%s' \"\$body\" | grep -qE" "if false && printf '%s' \"\$body\" | grep -qE"
+mutate "abs-path-sent" "21.1" '!m{(?:/Users/' '1 || !m{(?:/Users/'
+mutate "rel-path-sent" "21.2" '&& !m{\b[\w.-]+/[\w./-]+' '&& 1 || !m{\b[\w.-]+/[\w./-]+'
+mutate "secret-unknown" "22.1" 'return 1 if $t =~ /gh' 'return 0 if $t =~ /gh'
+mutate "last-scan-off" "50" 'secret($_, 1) ? 10 : 11' '11'
 mutate "any-endpoint" "22.2" '  https://*) ;;' '  http*://*) ;;'
-mutate "no-size-cut" "22.4" '| tail -c 2400 |' '|'
-mutate "claim-range-unchecked" "23.1" '.answers.watch_claim.noul
-  | select(type == "number" and . >= 0 and . <= 1)' '.answers.watch_claim.noul'
-mutate "lang-range-unchecked" "23.2" '.answers.wrong_language.noul
-  | select(type == "number" and . >= 0 and . <= 1)' '.answers.wrong_language.noul'
+mutate "no-size-cut" "22.4" 'if length > 2400' 'if 0'
+mutate "claim-range-unchecked" "23.1" 'type == "number" and . >= 0 and . <= 1 then tostring' 'type == "number" then tostring'
+mutate "lang-range-unchecked" "23.2" 'type == "number" and . >= 0 and . <= 1 then tostring' 'type == "number" then tostring'
 mutate "any-answer-ends-it" "24.1" '(($answered[$snd.to] // -1) < $snd.k)' '($answered[$snd.to] == null)' handoffs.jq
-mutate "completed-is-running" "24.4" 'IN("completed",' 'IN("ended",'
+mutate "completed-is-running" "24.4" '["completed",' '["ended",'
 mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || cannot_write' '2>/dev/null >"$count_file" || :'
 mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
 mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
-mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$(j '"'.cwd'"')}' '$(j '"'.cwd'"')'
-mutate "task-is-a-key" "30.1" '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-' 'sk-'
-mutate "key-after-newline" "30.2" '|\\[bfnrt]|' '|'
+mutate "language-from-cwd" "29.1" '${CLAUDE_PROJECT_DIR:-$hook_cwd}' '$hook_cwd'
+mutate "task-is-a-key" "30.1" '(?:[Tt]a|[Dd]i|' '(?:[Dd]i|'
+mutate "escape-is-a-word" "51.4" '[^A-Za-z0-9%\\\x1b#]' '[^A-Za-z%\\\x1b#]'
+mutate "hex-letters-are-a-word" "52.2" '\\(?![xuUcN])' '\\'
+mutate "json-read-as-text" "52.11" 'if ($json) {' 'if (0) {'
+mutate "line-start-is-not-a-word" "52.7" '|\\[nrt]|' '|'
+mutate "failed-scan-is-clean" "47" '[ "$scanned" = 11 ] ||' '[ "$scanned" != 10 ] ||'
+mutate "list-cut-at-the-end" "46.1" 'if (length $items[$i] > $share) {' 'if (0) {'
+mutate "table-row-is-an-item" "48.2" 'split /\n(?=\x02)/' 'split /\n(?=\x02|\| )/'
+mutate "equal-shares" "48.4" 'int($left / $n)' 'int(6000 / @items)'
+mutate "names-before-scan" "53.1" '    exit 10 if secret($_);' '    s/\bproj\b/<project>/g; exit 10 if secret($_);'
+mutate "marks-are-deleted" "53.6" 'tr/\x01\x02/  / if' 'tr/\x01\x02//d if'
+mutate "marks-are-deleted-in-list" "53.7" '"[\u0001\u0002]"; " "' '"[\u0001\u0002]"; ""'
+mutate "pem-not-looked-for" "53.8" '    exit 10 if /-----BEGIN' '    0 if /-----BEGIN'
+mutate "short-names-first" "53.20" 'sort { length $b <=> length $a }' 'sort { length $a <=> length $b }'
+mutate "pem-mention-is-a-key" "53.9" '(?=[A-Za-z+\/]*[0-9])' ''
+mutate "project-name-is-a-key" "53.21" '$mask->(1, grep { /[A-Za-z0-9]sk-/i } @names);' ''
+mutate "name-inside-a-key" "53.24" '(sk-[A-Za-z0-9_-]{16,})|$l' '(\x04)|$l'
+mutate "block-leaves-no-mark" "53.26" '/ \x03 /gs;' '/ /gs;'
+mutate "punctuation-needs-a-gap" "53.23" ': "";' ': "(?<![a-z])";'
+mutate "ascii-names-only" "53.12" 'else       { s/$l$q$r/' 'else       { s/\b$q\b/'
+mutate "scan-over-still-steps" "53.32" '$mask->(0, @names)' '$mask->(1, @names)'
+mutate "header-eats-next-item" "54.6" ':\s*[^\s\x02\x03]+(' ':\s*\S+('
+mutate "wrapped-token" "53.18" 'Authorization\s*:\s*' 'Authorization\s*:[ \t]*'
+mutate "one-letter-name" "53.14" ' && !/\A[\xC0-\xFF][\x80-\xBF]+\z/ }' ' }'
+mutate "fence-across-items" "54.2" '(?:(?!\x02).)*?```/' '.*?```/'
+mutate "handoff-on-one-line" "54.4" 'Claude session:
+$mark$one' 'Claude session: $one'
+mutate "failed-mask-is-empty" "55" '| mask_language_names) || redact_failed $?' '| mask_language_names)'
+mutate "failed-units-is-short" "55" '"$last") || unavailable perl' '"$last") || : perl'
+mutate "cut-before-scan" "49.1" 'exit 10 if secret($_);' ''
 mutate "tau-unchecked" "31.1" '|| TAU=0.5' '|| :'
 mutate "tau-zero" "31.4" '[0-9]*[1-9][0-9]*|1' '[0-9]+|1'
 mutate "remote-from-cwd-only" "32.5" 'for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do' 'for d in "${hook_cwd:-}"; do'
-mutate "background-on-one-line" "32.3" 'join("\n| ")' 'join(" | ")'
+mutate "background-on-one-line" "32.3" 'join("\n\u0002| ")' 'join(" | ")'
 mutate "told-on-stderr-only" "34.2" 'jq -cn --arg m "stingray: $to_tell" '"'{systemMessage: "'$m}'"'" ':'
 mutate "told-every-turn" "34.4" '[ -e "$STATE_DIR/stingray-told-$1-$session" ] && return' ':'
 mutate "toast-file-ignored" "35.1" '[ -n "$(find "$STATE_DIR/toast-$session" -mmin -1 2>/dev/null)" ]' 'false'
 mutate "stale-toast-file" "41.1" '-mmin -1' ''
 mutate "unusable-answer-silent" "36.2" '  *) unavailable malformed' '  *) : malformed'
 mutate "told-though-blocked" "39.5" '  else return; fi' '  fi'
-mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk; do' 'for c in jq; do'
+mutate "backslash-path" "44.1" 'names="${hook_cwd//\\//}"' 'names="$hook_cwd"'
+mutate "unread-input-silent" "43.1" '[ -n "$fields" ] || { session' 'true || { session'
+mutate "failed-perl-is-empty" "45.2" 'redact_text message) || redact_failed $?' 'redact_text message)'
+mutate "no-background-unsaid" "45.6" '&& tell no-background' '&& : no-background'
+mutate "perl-unchecked" "38.1" 'for c in jq perl curl awk sed; do' 'for c in jq; do'
 
 wait
 for n in "${names[@]}"; do

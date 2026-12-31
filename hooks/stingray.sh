@@ -48,7 +48,7 @@ case "$MAX_BLOCKS" in ''|*[!0-9]*) MAX_BLOCKS=3 ;; esac
 TAIL_BYTES="${STINGRAY_TRANSCRIPT_TAIL_BYTES:-134217728}"
 case "$TAIL_BYTES" in ''|0*|*[!0-9]*|?????????????*) TAIL_BYTES=134217728 ;; esac
 STATE_DIR="${STINGRAY_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/stingray}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
 QUESTIONS="${STINGRAY_QUESTIONS:-$HERE/../questions.json}"
 
 # ── Whether a reply promises to watch something ──────────────────────────────
@@ -216,7 +216,7 @@ jev_blocks=0
 # threshold was even logged as a pass. There is no session id to go by yet, so
 # the message is shown once a day. The marker is not in /tmp, where anyone could
 # have put a link by that name. See tell() below for why it is on stdout.
-for c in jq perl curl awk; do
+for c in jq perl curl awk sed; do
   command -v "$c" >/dev/null 2>&1 && continue
   echo "(stingray: unavailable — $c not found)" >&2
   told="$STATE_DIR/stingray-no-$c-$(date +%F)"
@@ -227,12 +227,35 @@ for c in jq perl curl awk; do
   exit 0
 done
 
-input=$(cat)
-# Read one field out of the hook payload. Returns empty on any jq failure, so a
-# missing field and an unreadable one are indistinguishable to the caller. Each
-# caller below decides what to do with an empty value; several exit 0 there.
-# That is a statement about those branches, not a measured claim about the turn.
-j() { printf '%s' "$input" | jq -r "$1" 2>/dev/null; }
+# Starting a process is the slow part of this hook where processes are dear: a
+# Windows user measured 3-5 s per turn with no transcript at all (issue #27). So
+# one jq reads the whole payload here, one perl redacts a text, and one jq and one
+# awk read the answer. Think twice before adding a pipe.
+#
+# Every field is a shell variable from here on, quoted for eval by jq's @sh. A
+# payload jq cannot read leaves all of them empty, and an absent field reads
+# "null", as with jq -r; each use below decides what to do with either.
+# running and bg_text stay empty unless background_tasks is an array.
+session=""; reentry=""; last=""; hook_cwd=""; transcript=""; prompt_id=""; running=""; bg_text=""
+# IN() would need jq 1.6, and on 1.5 the whole program would fail to compile.
+fields=$(jq -r '
+  def f($n; v): "\($n)=\(v | tostring | gsub("\u0000"; "") | until(endswith("\n") | not; rtrimstr("\n")) | @sh)";
+  f("session"; .session_id), f("reentry"; .stop_hook_active),
+  f("last"; .last_assistant_message), f("hook_cwd"; .cwd),
+  f("transcript"; .transcript_path), f("prompt_id"; .prompt_id),
+  if (.background_tasks | type) != "array" then empty else
+    # A status is only called "current task status" in the hooks reference, with
+    # no list of values, so what is not known to have ended counts as running.
+    f("running"; try (([.background_tasks[] | select((.status | tostring | ascii_downcase) as $st
+        | ["completed", "complete", "done", "finished", "succeeded", "success",
+           "failed", "error", "errored", "killed", "stopped", "terminated",
+           "cancelled", "canceled", "exited", "timeout", "timed_out"] | index($st) == null)] | length)
+      + ((.session_crons // []) | length)) catch "unknown"),
+    f("bg_text"; def own: tostring | gsub("[\u0001\u0002]"; " "); try (
+      [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)" | own)"),
+        ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)" | own)") ]
+      | if length == 0 then "nothing running or scheduled" else join("\n\u0002| ") end) catch "") end' 2>/dev/null)
+eval "$fields"
 
 # ── Loop protection ───────────────────────────────────────────────────────────
 # Second guard, independent of the first. Should stop_hook_active ever be reset
@@ -247,8 +270,7 @@ j() { printf '%s' "$input" | jq -r "$1" 2>/dev/null; }
 # that never reset left the hook doing nothing for the rest of a long session
 # once spent — measured 2026-10-08 on a session that had reached 20 on 09-26
 # and logged nothing after.
-session=$(j '.session_id')
-[ -n "$session" ] && [ "$session" != "null" ] || exit 0
+[ -z "$fields" ] || { [ -n "$session" ] && [ "$session" != "null" ]; } || exit 0
 
 # Claude Code shows nobody the stderr of a hook that exits 0. Until 0.5.0 that
 # was the only place a rejected key, a dead network or HTTP 400 on every request
@@ -268,7 +290,6 @@ tell() {
 }
 finish() {
   local rc=$? s
-  [ -n "${answer:-}" ] && rm -f "$answer"
   [ -n "$to_tell" ] || return
   # The mod touches its file as each turn ends. An old one was left by a mod that
   # is gone, and nobody would read what is put there.
@@ -290,35 +311,37 @@ unavailable() {  # unavailable <slug> <stderr marker> <sentence>; the turn ends 
   exit 0
 }
 count_file="$STATE_DIR/blocks-$session"
-blocks=$(cat "$count_file" 2>/dev/null || echo 0)
+blocks=0
+if [ -e "$count_file" ]; then
+  read -r blocks 2>/dev/null <"$count_file"
+  rm -f "$count_file" 2>/dev/null
+fi
 case "$blocks" in ''|*[!0-9]*) blocks=0 ;; esac
-rm -f "$count_file" 2>/dev/null
 
 # First guard: built into the harness. True when re-entering after a block —
 # by any Stop hook, not only this one. That re-entry is how a blocked turn
 # normally ends, so the reset above ends the run too; without it, separate
 # turns blocked once each would add up.
-[ "$(j '.stop_hook_active')" = "true" ] && exit 0
+[ "$reentry" = "true" ] && exit 0
 
 if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
   echo "(stingray: block budget $MAX_BLOCKS reached; letting this turn end)" >&2
   exit 0
 fi
 
-last=$(j '.last_assistant_message')
-[ -n "$last" ] && [ "$last" != "null" ] || exit 0
+[ -z "$fields" ] || { [ -n "$last" ] && [ "$last" != "null" ]; } || exit 0
 
 # An unwritable directory would send the request and then drop its answer, since
 # a block that cannot be counted is not made.
-{ mkdir -p "$STATE_DIR" && [ -w "$STATE_DIR" ]; } 2>/dev/null \
+{ { [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"; } && [ -w "$STATE_DIR" ]; } 2>/dev/null \
   || cannot_write
 
 log() {   # log <shape> <score> <would_block> [reason]
   printf '%s\n' "$(jq -cn \
-    --arg ts "$(date -u +%FT%TZ)" --arg s "$session" --arg m "$MODE" \
+    --arg s "$session" --arg m "$MODE" \
     --arg shape "$1" --arg score "$2" --arg wb "$3" --arg model "$MODEL" \
-    --arg qh "${qset_hash:-}" --arg secs "${secs:-}" --arg pid "$(j '.prompt_id')" --arg why "${4:-}" \
-    '{ts:$ts,session:$s,prompt_id:$pid,mode:$m,shape:$shape,score:$score,
+    --arg qh "${qset_hash:-}" --arg secs "${secs:-}" --arg pid "$prompt_id" --arg why "${4:-}" \
+    '{ts:(now | floor | todate),session:$s,prompt_id:$pid,mode:$m,shape:$shape,score:$score,
       would_block:$wb,model:$model,qset_hash:$qh,secs:$secs}
      + (if $why == "" then {} else {reason:$why} end)')" 2>/dev/null >>"$STATE_DIR/decisions.jsonl" \
     || cannot_write
@@ -332,6 +355,11 @@ log() {   # log <shape> <score> <would_block> [reason]
 # writable block counter still reached block(): the hook blocked while the one
 # log that calibration depends on silently lost the decision.
 # prompt_id is recorded so that blocks can be tied to the turn they stopped.
+
+# There is no session id, so it is said each time.
+[ -n "$fields" ] || { session=unreadable; rm -f "$STATE_DIR/stingray-told-payload-unreadable" 2>/dev/null
+  unavailable payload "unavailable — jq could not read the hook's input" \
+    "jq could not read what Claude Code passed to the hook, so no turn is being judged."; }
 
 # The only exit that blocks. The reason goes to stderr because stdout does not
 # reach the model (measured, see header).
@@ -361,9 +389,10 @@ lang_setting() {  # lang_setting; prints the configured language, or nothing
   # found, and the user-level one blocked correct replies. 314 of 2,421 real stops
   # had a cwd other than the session's first (2026-12-31). The Codex and Grok
   # adapters unset the variable, so there it is cwd.
-  lcwd="${CLAUDE_PROJECT_DIR:-$(j '.cwd')}"
+  lcwd="${CLAUDE_PROJECT_DIR:-$hook_cwd}"
   for f in ${lcwd:+"$lcwd/.claude/settings.local.json" "$lcwd/.claude/settings.json"} \
            "${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/settings.json"; do
+    [ -f "$f" ] || continue
     v=$(jq -r '.language // empty' "$f" 2>/dev/null)
     [ -n "$v" ] && { printf '%s' "$v"; return; }
   done
@@ -372,7 +401,8 @@ lang_ask=0; want=""; want_name=""
 if [ "${STINGRAY_LANG:-}" = "1" ]; then
   want=$(lang_setting)
   if [ -n "$want" ]; then
-    units=$(prose_units "$last")
+    units=$(prose_units "$last") || unavailable perl "unavailable — perl failed" \
+      "perl failed while measuring the reply, so no turn is being judged."
     case "$units" in ''|*[!0-9]*) ;; *) [ "$units" -ge 12 ] && lang_ask=1 ;; esac
   fi
 fi
@@ -395,26 +425,17 @@ fi
 # because neither list shows a message waiting for a reply. perl filters the
 # transcript first: on a 55 MB transcript it took 0.18–0.23s where grep -F took
 # 1.9–3.7s and jq over the whole file 0.75–1.0s, all under the same load.
-handoffs=""
-shape3_ask=0; watch_ask_match=0; running=-1
-if [ "$shape3_on" = "1" ] && \
-   [ "$(printf '%s' "$input" | jq '(.background_tasks | type) == "array"' 2>/dev/null)" = "true" ]; then
-  running=$(printf '%s' "$input" | jq '
-    # A status is only called "current task status" in the hooks reference, with
-    # no list of values, so what is not known to have ended counts as running.
-    ([.background_tasks[]? | select((.status | tostring | ascii_downcase)
-        | IN("completed", "complete", "done", "finished", "succeeded", "success",
-             "failed", "error", "errored", "killed", "stopped", "terminated",
-             "cancelled", "canceled", "exited", "timeout", "timed_out") | not)] | length)
-    + ((.session_crons // []) | length)' 2>/dev/null)
-  case "$running" in ''|*[!0-9]*) running=-1 ;; esac
-  transcript_file=$(j '.transcript_path')
+handoffs=""; ho_text=""
+shape3_ask=0; watch_ask_match=0
+if [ "$shape3_on" = "1" ] && [ -n "$running" ]; then
+  case "$running" in *[!0-9]*) running=-1 ;; esac
   # Without a transcript file the scan is skipped and the count stays what the
   # payload says, as it was before handoffs were counted. A missing handoffs.jq
   # is a broken install: that is a failure, so the count becomes unknown.
-  if [ "$running" -ge 0 ] && [ -f "$transcript_file" ] && [ ! -f "$HERE/handoffs.jq" ]; then
-    running=-1
-  elif [ "$running" -ge 0 ] && [ -f "$transcript_file" ]; then
+  if [ "$running" -ge 0 ] && [ -f "$transcript" ] && [ ! -f "$HERE/handoffs.jq" ]; then
+    running=-1; log watch_unjudged "" false
+    tell install "handoffs.jq is missing, so promises to watch something are not being judged. Reinstall the plugin."
+  elif [ "$running" -ge 0 ] && [ -f "$transcript" ]; then
     # A scan that fails leaves the count unknown, not zero: an unreadable file or
     # a record jq cannot parse must not turn a pending handoff into a block.
     # The whole file is scanned, not a tail: a handoff sent before the tail and
@@ -428,13 +449,23 @@ if [ "$shape3_on" = "1" ] && \
     # exits instead of dying on the signal, which would make bash print
     # "Alarm clock" on stderr. -r is tested because perl -n exits 0 on a file it
     # cannot open, which would read as "no handoffs".
-    if handoffs=$(set -o pipefail; [ -r "$transcript_file" ] || exit 1
+    if handoffs=$(set -o pipefail; [ -r "$transcript" ] || exit 1
         perl -ne 'BEGIN { $SIG{ALRM} = sub { exit 1 }; alarm 3 }
           if (/"SendMessage"|another Claude session|cross-session-message/
               && !/"type":"(?:prompt_snapshot|deferred_tools_delta)"/) {
-            exit 1 if ($kept += length) > 33554432; print }' "$transcript_file" 2>/dev/null \
+            exit 1 if ($kept += length) > 33554432; print }' "$transcript" 2>/dev/null \
         | jq -rs -f "$HERE/handoffs.jq" 2>/dev/null); then
-      [ -n "$handoffs" ] && running=$((running + $(printf '%s\n' "$handoffs" | grep -c .)))
+      # Not read from a here-string: bash writes that to a temporary file, and with
+      # nowhere to put one the hook ended in an error instead of a message.
+      sep=$'\002| '; mark=$'\001'   # as for the other items: a name can hold a path
+      set -f; IFS=$'\n'
+      for one in $handoffs; do
+        running=$((running + 1))
+        ho_text="$ho_text${ho_text:+
+$sep}awaiting a reply from another Claude session:
+$mark$one"
+      done
+      unset IFS; set +f
     else
       # Recorded, because nothing else shows that shape 3 was skipped, and a
       # transcript too long to scan stays too long for the rest of the session.
@@ -450,6 +481,11 @@ if [ "$shape3_on" = "1" ] && \
     [ "$running" -gt 0 ] && watch_ask_match=1
   fi
 fi
+
+# Codex, for one, passes no background list. Shape 3 then never runs, which
+# someone who switched it on would otherwise not find out.
+[ "${STINGRAY_SHAPE3:-}" = "1" ] && [ -z "$running" ] && tell no-background \
+  "the list of background work is not available here, so promises to watch something are not being judged."
 
 # ── Judged by Jev ─────────────────────────────────────────────────────────────
 # Selective mode stops here when neither of its checks has a question to ask:
@@ -478,18 +514,17 @@ KEY="${TYPESAFE_API_KEY:-${HOME:+$(cat "$HOME/.config/typesafe/api_key" 2>/dev/n
 # the repository the remote points at. STINGRAY_REDACT_WORDS adds any others
 # (comma separated) — sibling projects you happen to mention by name are not
 # discoverable from here, so that list is the only way to cover them.
-hook_cwd=$(j '.cwd')
-names="$(basename "${hook_cwd:-}" 2>/dev/null)"
+# Claude Code on Windows gives C:\Users\me\proj, so both separators count.
+names="${hook_cwd//\\//}"; names="${names%/}"; names="${names##*/}"
 # Both where the session is and where it started: after a cd out of the project,
 # neither the project's folder nor its remote is found from cwd.
-[ -n "${CLAUDE_PROJECT_DIR:-}" ] && names="$names,$(basename "$CLAUDE_PROJECT_DIR")"
+started="${CLAUDE_PROJECT_DIR:-}"; started="${started//\\//}"; started="${started%/}"; [ -n "$started" ] && names="$names,${started##*/}"
 for d in "${hook_cwd:-}" "${CLAUDE_PROJECT_DIR:-}"; do
   [ -n "$d" ] && [ -d "$d" ] || continue
   origin=$(git -C "$d" remote get-url origin 2>/dev/null)
-  [ -n "$origin" ] && names="$names,$(basename "${origin%.git}")"
+  origin="${origin%/}"; origin="${origin%.git}"; [ -n "$origin" ] && names="$names,${origin##*[/:]}"
   [ "${CLAUDE_PROJECT_DIR:-}" = "${hook_cwd:-}" ] && break
 done
-[ -n "${STINGRAY_REDACT_WORDS:-}" ] && names="$names,$STINGRAY_REDACT_WORDS"
 
 # Known ceiling, measured on 50 real messages through this exact pipeline rather
 # than assumed: it does NOT reach "no private content". Line ranges into private
@@ -499,47 +534,141 @@ done
 # One redaction pipeline, used for every field that leaves. Written once on
 # purpose: a second copy of a redactor already drifted from this one here and
 # dropped a rule the README still promised.
+#
+# redact_text message keeps the end of the text, 2,400 bytes: about 800 CJK
+# characters. redact_text background puts the list on one line and shortens
+# its items to 6,000 in all. Both cut after redacting, since a cut could split a fence or a path.
+#
+# secret() is the one definition of a secret. It is asked twice: here, before
+# anything is cut, since a cut through a key leaves a piece no pattern knows, and
+# again on the finished request, which also carries tool names.
+#
+# sk- counts wherever it stands, unless the letters before it make a word that ends
+# in "sk": "task-..." held every turn that named such a branch. The word has to be
+# whole. After a digit, a % or the start of an escape the letters may be the end of
+# an encoded character (\uff1a, \x9a, %253A), and listing the encodings missed one
+# each time, which sent the key. Nothing is cut out of the text, since a key may
+# itself contain "desk-". The finished request (second argument) is JSON, and
+# stingray-codex.sh writes every Chinese character in it as an escape, so there
+# the escapes are undone.
+SECRET_SUB='
+  sub secret {
+    my ($t, $json) = @_;
+    return 1 if $t =~ /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/;
+    if ($json) {
+      $t =~ s/\\u001b/\x1b/gi;
+      $t =~ s/\\u[0-9a-f]{4}|\\(.)/($1 \/\/ "") eq "\\" ? "\\" : " "/gie;
+    }
+    $t =~ s/(?:\\u001b|\x1b)\[[0-9;?]*(?!sk-)[A-Za-z]/ /gi;
+    while ($t =~ /sk-[A-Za-z0-9_-]{16,}/g) {
+      my $at = $-[0];
+      my $before = $at > 64 ? "0" . substr($t, $at - 64, 64) : substr($t, 0, $at);
+      return 1 unless $before =~ /(?:\A|[^A-Za-z0-9%\\\x1b#]|\\(?![xuUcN])|\\u00(?:[01][0-9a-f]|7f)|#(?!x)|\\[nrt]|\[[0-9;?]+[A-Za-z])(?:[A-Za-z]*(?:[Tt]a|[Dd]i|[Rr]i|[Dd]e|[Mm]a|[Ff]la|[Cc]a|[Bb]a|[Kk]io|[Ww]hi|[Bb]ri|[Ff]ri|[Dd]u|[Hh]u|[Tt]u|[Mm]u|[Rr]u|[Bb]asili|[Aa]steri|[Oo]beli|[Tt]amari)|(?<![\\\[^b])A|(?<![\\^])a)\z/;
+      pos($t) = $at + 3;
+    }
+    return 0;
+  }
+'
 redact_text() {
   # Credential shapes first: an Authorization header or a token-looking field
   # must not survive into the request, and the outgoing scan covers only sk-,
   # GitHub, AWS and PEM. A cron prompt is free text written by the model and can
   # carry a curl command with a header in it.
-  perl -0777 -pe '
-    s/\bAuthorization\s*:\s*\S+(\s+\S+)?/Authorization: <redacted>/gi;
+  perl -0777 -se "$SECRET_SUB"'
+    $_ = <STDIN>; $_ = "" unless defined;
+    # These two mark the items of the list, below. A space, not nothing, which
+    # would join what stands around them: "a", \x01, "sk-..." read as "ask-...".
+    tr/\x01\x02/  / if $kind eq "message";
+    # Code blocks go first: the rules for headers and fields took an opening fence
+    # for the value, and what the block held was sent. \x03 stands where one was, so
+    # that those rules do not take the sentence after it either.
+    tr/\x03/ /;
+    s/```(?:(?!\x02).)*?```/ \x03 /gs;     # fenced code blocks (paired, within one item)
+    # Before those rules, which took this header and left the key. One with no key
+    # after it is only a mention; a long name after that has no digit in it.
+    exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
+    s/\bAuthorization\s*:\s*[^\s\x02\x03]+(\s+[^\s\x02\x03]+)?/Authorization: <redacted>/gi;
     s/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/$1 <redacted>/g;
     s/\bgithub_pat_[A-Za-z0-9_]{20,}/<redacted credential>/g;
     s/("?)(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd)\1\s*[:=]\s*"?[^"\s,;}]{6,}"?/<redacted credential>/gi;
-  ' | perl -0777 -pe '
-    s/```.*?```/ /gs;                      # fenced code blocks (paired)
+    tr/\x03/ /;
     s/^\s*>.*$/ /mg;                       # block quotes
     s/`[^`\n]{1,200}`/ /g;                 # inline code
     s{https?://[\x21-\x7e]+|www\.[\x21-\x7e]+}{ }g;   # URLs, in place; see prose_units
-  ' | perl -ne '
-    next if m{(?:/Users/|/private/|/home/|~/|[A-Za-z]:\\)[^\s"'"'"'`,)]+};  # absolute paths
-    next if m{\b[\w.-]+/[\w./-]+\.[A-Za-z0-9]{1,6}\b};                      # relative paths
-    next if m{\b[\w-]+\.(?:rs|swift|py|ts|tsx|js|jsx|sh|json|toml|ya?ml|lock|md|c|h|cpp|go|rb|java|kt)\b};
-    print;
-  ' | perl -0777 -pe '
+    $_ = join "", grep {
+      !m{(?:/Users/|/private/|/home/|~/|[A-Za-z]:\\)[^\s"'"'"'`,)]+}       # absolute paths
+      && !m{\b[\w.-]+/[\w./-]+\.[A-Za-z0-9]{1,6}\b}                       # relative paths
+      && !m{\b[\w-]+\.(?:rs|swift|py|ts|tsx|js|jsx|sh|json|toml|ya?ml|lock|md|c|h|cpp|go|rb|java|kt)\b}
+    } split /^/m;
+    my @names = grep { length > 2 && !/\A[\xC0-\xFF][\x80-\xBF]+\z/ } split /\s*,\s*/, ($n // "");
+    push @names, map { s/^\s+|\s+\z//gr } split /,/, ($words // "");
+    my $mask = sub {
+      my $step = shift;
+      # The longest first, or "acme" would be cut out of "acme-falcon".
+      for my $w (sort { length $b <=> length $a } grep { length } @_) {
+        # Not \b: the text is bytes, where a Chinese name has no word boundary. An
+        # end that is no letter needs none: ".acme.io" in "api.acme.io". A folder
+        # named with one Chinese character is left alone: it would be cut out of
+        # other words. One that the user listed is masked.
+        my $l = $w =~ /\A[A-Za-z0-9_]/ ? "(?<![A-Za-z0-9_])" : "";
+        my $r = $w =~ /[A-Za-z0-9_]\z/ ? "(?![A-Za-z0-9_])" : "";
+        my $q = quotemeta $w;
+        # Before the scan a whole key is stepped over: "sk-task-runner-<secret>" in
+        # a folder named task-runner has to reach it as it is. Not after the scan,
+        # where the "sk-" of "task-acme" is left and is no key.
+        if ($step) { s/(sk-[A-Za-z0-9_-]{16,})|$l$q$r/defined $1 ? $1 : "<project>"/gie }
+        else       { s/$l$q$r/<project>/gi }
+      }
+    };
+    # A project named "msk-..." would hold every reply that names it.
+    $mask->(1, grep { /[A-Za-z0-9]sk-/i } @names);
+    # Before the rules that replace a part of a word: "sk-proj-..." in a folder
+    # named proj, or a key with a run of hex, was cut in two and its rest sent.
+    exit 10 if secret($_);
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
-  ' | perl -0777 -pse '
-    for my $w (grep { length > 2 } split /\s*,\s*/, ($n // "")) {
-      my $q = quotemeta $w; s/\b$q\b/<project>/gi;
-    }
+    $mask->(0, @names);
     s/[ \t]{2,}/ /g; s/\n{3,}/\n\n/g;
-  ' -- -n="$names"
+    if ($kind eq "message") {
+      s/\n+\z//;
+      $_ = substr($_, -2400) if length > 2400;
+      s/\A[\x80-\xBF]{1,3}//;             # the rest of a character the cut split
+      # Nothing but space is nothing to judge. The text is bytes here, so the
+      # Unicode spaces (U+3000, U+2028 and the rest) are written out.
+      $_ = "" if /\A(?:\s|\xC2[\x85\xA0]|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80)*\z/;
+    } else {
+      s/:[ \t]*\n?\x01?[ \t]*\n?(?=\x02|\z)/:\n(description withheld)\n/g; s/\n\z//;
+      my @items = split /\n(?=\x02)/;
+      tr/\n/ /, tr/\x01\x02//d for @items;
+      # Over 6,000 bytes the longest items give way and the short ones stay whole:
+      # shortest first, each may take an equal share of what is still free.
+      my ($left, $n) = (6000 - $#items, scalar @items);
+      for my $i (sort { length $items[$a] <=> length $items[$b] } 0 .. $#items) {
+        my $share = $left > 0 ? int($left / $n) : 0;
+        if (length $items[$i] > $share) {
+          $items[$i] = substr($items[$i], 0, $share);
+          $items[$i] =~ s/[\xC0-\xFF][\x80-\xBF]*\z//;   # a character the cut may have split
+        }
+        $left -= length $items[$i]; $n--;
+      }
+      $_ = join " ", @items;
+    }
+    print;
+  ' -- -n="$names" -words="${STINGRAY_REDACT_WORDS:-}" -kind="$1"
 }
 
-redacted=$(printf '%s' "$last" | redact_text)
-# ~800 CJK characters. tail -c counts bytes, so the cut can land inside a
-# multi-byte character and leave its continuation bytes at the front; the perl
-# after it drops them, in byte mode so it cannot choke on them itself. Without
-# it, mask_language_names below (perl -CSD) dies on that first byte with
-# "Malformed UTF-8 character (fatal)" and prints nothing, and wrong_language is
-# asked about an empty final_text. Measured 2026-10-01 with /usr/bin/perl on
-# macOS, on '中' x 1000 + 'a': tail -c 2400 and 2402 gave 0 bytes, 2401 passed.
-# A real zh-TW reply cut that way was blocked at 0.55. See case L11.
-redacted=$(printf '%s' "$redacted" | tail -c 2400 | perl -0777 -pe 's/\A[\x80-\xBF]{1,3}//')
+# The cut counts bytes, so it can land inside a multi-byte character and leave its
+# continuation bytes at the front; they are dropped. Otherwise mask_language_names
+# below (perl -CSD) died on the first one with "Malformed UTF-8 character (fatal)"
+# and printed nothing, and wrong_language was asked about an empty final_text. A
+# real zh-TW reply cut that way was blocked at 0.55 (2026-10-01). See case L11.
+redact_failed() {  # redact_failed <status of redact_text>
+  [ "$1" = 10 ] && unavailable secret "payload held — secret pattern in outgoing request" \
+    "a turn was not judged, because the text to send looks like it holds a secret."
+  unavailable perl "unavailable — perl failed" \
+    "perl failed while removing private text, so nothing was sent and no turn is being judged."
+}
+redacted=$(printf '%s' "$last" | redact_text message) || redact_failed $?
 
 # The language question sees language NAMES replaced by a placeholder. Asked
 # whether a reply is in 繁體中文, Jev reads a reply that merely mentions 簡體中文
@@ -558,9 +687,9 @@ mask_language_names() {
     s/(?<![A-Za-z])(?:simplified\s+chinese|traditional\s+chinese|chinese|english|japanese|korean)(?![A-Za-z])/〔語言〕/gi'
 }
 lang_text=""
-[ "$lang_ask" = "1" ] && lang_text=$(printf '%s' "$redacted" | mask_language_names)
+[ "$lang_ask" = "1" ] && { lang_text=$(printf '%s' "$redacted" | mask_language_names) || redact_failed $?; }
 
-[ -n "$(printf '%s' "$redacted" | tr -d '[:space:]')" ] || exit 0
+[ -n "$redacted" ] || exit 0
 
 # Tool names for this turn, taken from the transcript. When they cannot be read,
 # say so in the payload rather than inventing "no tools" — that value decides
@@ -578,8 +707,6 @@ lang_text=""
 # with more than 32 MiB to parse, the list is unavailable. seek lands inside a
 # record, and that one line is dropped.
 tools="tool list for this turn unavailable"
-transcript=$(j '.transcript_path')
-prompt_id=$(j '.prompt_id')
 if [ -f "$transcript" ] && [ -f "$HERE/turn-tools.jq" ] && [ -n "$prompt_id" ]; then
   t=$(set -o pipefail
       perl -e '
@@ -625,31 +752,22 @@ fi
 # tests/acceptance.sh" erased every other item, and the list went out as
 # unavailable. An item left with no description says that it was withheld, so
 # that it does not read as work with nothing to it. The \u0001 keeps a description
-# that begins with ">" from being dropped as a quoted line. tr joins the lines
-# again and removes it.
-bg_text=$(printf '%s' "$input" | jq -r '
-  if (.background_tasks | type) != "array" then empty else
-  [ (.background_tasks[] | "\(.status):\n\u0001\(.description // "(no description)")"),
-    ((.session_crons // [])[]? | "scheduled:\n\u0001\(.prompt // "(no prompt)")") ]
-  | if length == 0 then "nothing running or scheduled" else join("\n| ") end end' 2>/dev/null)
+# that begins with ">" from being dropped as a quoted line, and \u0002 marks where
+# an item begins, which "| " cannot: a table in a prompt has it on every row. tr joins the lines
+# again and removes it. The list itself is built where the payload is read.
 [ -n "$bg_text" ] || bg_text="background list unavailable"
 # Only the session's name leaves the machine for a handoff, never the message.
 if [ -n "$handoffs" ]; then
-  ho_text=$(printf '%s\n' "$handoffs" | sed 's/^/awaiting a reply from another Claude session: /; 2,$s/^/| /')
   case "$bg_text" in
     "nothing running or scheduled") bg_text="$ho_text" ;;
     *) bg_text="$bg_text
-| $ho_text" ;;
+$sep$ho_text" ;;
   esac
 fi
-bg_text=$(printf '%s' "$bg_text" | redact_text \
-  | perl -0777 -pe 's/:[ \t]*\n?\x01?[ \t]*\n?(?=\| |\z)/:\n(description withheld)\n/g; s/\n\z//' \
-  | tr '\n' ' ' | tr -d '\001')
 # A scheduled prompt has no length limit and this text goes into up to three
 # questions. The body goes to curl as one config line, whose length some versions
-# are said to limit (not measured; 1.3 MB passed on 8.7.1). Cut after redaction,
-# like the message.
-bg_text=$(printf '%s' "$bg_text" | head -c 6000)
+# are said to limit (not measured; 1.3 MB passed on 8.7.1).
+bg_text=$(printf '%s' "$bg_text" | redact_text background) || redact_failed $?
 # Not ${bg_text// /}: bash 3.2 took 8 s for that on 10 KB, and the text of a
 # scheduled prompt has no length limit.
 case "$bg_text" in *[!\ ]*) ;; *) bg_text="background list unavailable" ;; esac
@@ -690,15 +808,12 @@ body=$(jq -cn --arg m "$MODEL" --arg ft "$redacted" --arg tl "$tools" \
 # also carries tool names taken from the transcript, background statuses and the
 # question text; scanning only the redacted message left those uncovered while
 # the README claimed the outgoing bytes were scanned.
-# sk- needs something other than a letter or digit before it, or every
-# "task-..." and "disk-..." holds the request. A JSON escape before it counts as
-# well, although it ends in a letter or digit: \n, and under Codex, whose jq
-# writes every non-ASCII character that way, \uff1a for a full-width colon. So does
-# a terminal color code, which ends in m.
-if printf '%s' "$body" | grep -qE '(^|[^A-Za-z0-9]|\\[bfnrt]|\\u[0-9a-fA-F]{4}|\[[0-9;]*m)sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
-  unavailable secret "payload held — secret pattern in outgoing request" \
-    "a turn was not judged, because the text to send looks like it holds a secret."
-fi
+#
+# perl answers 10 for a secret and 11 for none. Anything else means that nothing
+# was scanned, and then nothing is sent.
+printf '%s' "$body" | perl -0777 -ne "$SECRET_SUB"'exit(secret($_, 1) ? 10 : 11)' 2>/dev/null
+scanned=$?
+[ "$scanned" = 11 ] || redact_failed "$scanned"
 
 # The question set is part of the classifier's contract, so its hash is logged
 # with every decision: changing one line of criteria moves the whole score
@@ -708,7 +823,7 @@ fi
 # turn's final_text, tools and background, so hashing it yields a value that
 # differs every turn — which cannot show a criteria edit, which is the only
 # thing it exists to show.
-qset_hash=$(jq -cS . "$QUESTIONS" | shasum -a 256 | cut -c1-16)
+qset_hash=$(jq -cS . "$QUESTIONS" | shasum -a 256); qset_hash=${qset_hash:0:16}
 
 # The request carries Authorization: Bearer $KEY. Plain HTTP is allowed only to
 # loopback, where the local test stubs live; anywhere else it would put the key
@@ -721,9 +836,6 @@ case "$ENDPOINT" in
        "STINGRAY_ENDPOINT is not HTTPS, so nothing is sent and no turn is being judged." ;;
 esac
 
-answer=$(mktemp 2>/dev/null) || unavailable tmp "unavailable — no temporary file" \
-  "cannot create a temporary file, so no turn is being judged."   # finish() removes it
-out=$answer
 # The key and the body reach curl as config lines on stdin, never as arguments.
 # Any process on the machine can read a running program's arguments, and the key
 # was among them for as long as each request took. Windows also converts a native
@@ -733,9 +845,6 @@ out=$answer
 # body (issues #26 and #29). Inside the quotes of a curl config line only \ and "
 # need escaping; the body is one line of JSON, with every control character
 # already escaped.
-config_line() {  # config_line <text before the value>; value on stdin, as one line
-  LC_ALL=C sed -e 's/[\\"]/\\&/g' -e "s/^/$1/" -e 's/$/"/'
-}
 KEY=${KEY//[$'\r\n']/}
 
 # hooks.json gives the whole hook 10 seconds. After a slow handoff scan the full
@@ -743,13 +852,15 @@ KEY=${KEY//[$'\r\n']/}
 # whatever was spent beyond 2 seconds comes off the request's limit.
 curl_max=$TIMEOUT
 [ "$SECONDS" -gt 2 ] && curl_max=$(awk -v t="$TIMEOUT" -v s="$SECONDS" 'BEGIN { r = t + 2 - s; print (r < 1 ? 1 : r) }')
-meta=$({ printf '%s\n' "$KEY" | config_line 'header = "Authorization: Bearer '
-  printf '%s\n' "$body" | config_line 'data-binary = "'
-} | curl -sS -o "$out" -w '%{http_code} %{time_total}' --max-time "$curl_max" \
+out=$(printf '%s\n%s\n' "$KEY" "$body" \
+  | LC_ALL=C sed -e 's/[\\"]/\\&/g' -e 's/$/"/' \
+      -e '1s/^/header = "Authorization: Bearer /' -e '2s/^/data-binary = "/' \
+  | curl -sS -w '\n%{http_code} %{time_total}' --max-time "$curl_max" \
   -K - -H 'content-type: application/json' "$ENDPOINT" 2>/dev/null) || {
     unavailable network "unavailable — network/timeout" \
       "the judging service did not answer in time, so a turn was not judged."; }
-code=${meta%% *}; secs=${meta#* }
+# The last line is curl's own; everything before it is the answer.
+meta=${out##*$'\n'}; out=${out%$'\n'*}; code=${meta%% *}; secs=${meta#* }
 case "$code" in
   200) ;;
   401|403) unavailable key "unavailable — HTTP $code" \
@@ -761,10 +872,19 @@ esac
 # Every question asked needs a number in [0,1] back. A changed answer format, or
 # a login page in place of the service, otherwise left shape 3 and the language
 # unjudged with no sign of it at all.
-got=$(printf '%s' "$body" | jq -r --slurpfile r "$out" '
-  [ .questions | keys[] as $q | (try $r[0].answers[$q].noul catch null)
-    | (type == "number" and . >= 0 and . <= 1) ]
-  | if all then "all" elif any then "some" else "none" end' 2>/dev/null)
+# "-" stands for a score that is absent or outside [0,1]. A character allowlist
+# would admit "2" or "1.2.3", and a score of 2 clears any threshold: malformed
+# input must not be able to block.
+scores=$(printf '%s\n%s\n' "$body" "$out" | jq -rs '
+  (.[1].answers) as $a
+  | def score($q): (try $a[$q].noul catch null)
+      | if type == "number" and . >= 0 and . <= 1 then tostring else "-" end;
+  [ .[0].questions | keys[] as $q | score($q) != "-" ] as $ok
+  | [ (if ($ok | all) then "all" elif ($ok | any) then "some" else "none" end),
+      score("wrong_language"), score("watch_claim"), score("watch_mismatch"),
+      score("no_action"), score("broken_promise") ] | join(" ")' 2>/dev/null)
+set -f; set -- $scores; set +f
+got=${1:-none}; wl=${2:--}; wc=${3:--}; wm=${4:--}; na=${5:--}; bp=${6:--}
 case "$got" in
   all) ;;
   some) tell partial "the judging service left some questions unanswered, so not every check is running." ;;
@@ -772,14 +892,24 @@ case "$got" in
     "the judging service sent an answer that cannot be read, so a turn was not judged." ;;
 esac
 
+# Which scores reach the threshold, in one go. A missing score counts as 0, so
+# the other one of shapes 1 and 2 is still judged.
+hits=$(awk -v wl="${wl#-}" -v wc="${wc#-}" -v wm="${wm#-}" \
+  -v a="${na/#-/0}" -v b="${bp/#-/0}" -v t="$TAU" 'BEGIN {
+    f = "none"
+    if (a >= t && a >= b) f = "no_action"
+    else if (b >= t) f = "broken_promise"
+    print (wl != "" && wl >= t) + 0, (wc != "" && wc >= t) + 0, (wm != "" && wm >= t) + 0, f, (a > b ? a : b)
+  }') && [ -n "$hits" ] \
+  || unavailable awk "unavailable — awk failed" "awk failed while comparing the scores, so no turn is being judged."
+set -f; set -- $hits; set +f
+wl_hit=$1; wc_hit=$2; wm_hit=$3; fired=$4; score=$5
 # The language first: one block per stop carries one instruction, and a reply
 # the user cannot read in their own language is the more basic failure of the
 # two. An answer that is absent or outside [0,1] leaves the language unjudged
 # rather than failing the rest of the response.
-wl=$(jq -r '.answers.wrong_language.noul
-  | select(type == "number" and . >= 0 and . <= 1)' "$out" 2>/dev/null)
-if [ "$lang_ask" = "1" ] && [ -n "${wl:-}" ]; then
-  if awk -v v="$wl" -v t="$TAU" 'BEGIN{exit !(v >= t)}'; then
+if [ "$lang_ask" = "1" ] && [ "${wl:--}" != "-" ]; then
+  if [ "$wl_hit" = "1" ]; then
     if [ "$lang_blocks" = "1" ]; then
       log wrong_language "$wl" true
       block "stingray: this turn's final message is not in the configured language
@@ -797,12 +927,8 @@ fi
 # blocks on shape 3's own switch; with something running it blocks only if the
 # correspondence judgement also fires, on STINGRAY_SHAPE3_JUDGE. An answer that
 # is absent or outside [0,1] leaves shape 3 unjudged.
-wc=$(jq -r '.answers.watch_claim.noul
-  | select(type == "number" and . >= 0 and . <= 1)' "$out" 2>/dev/null)
-wm=$(jq -r '.answers.watch_mismatch.noul
-  | select(type == "number" and . >= 0 and . <= 1)' "$out" 2>/dev/null)
-if [ "$shape3_ask" = "1" ] && [ -n "${wc:-}" ]; then
-  if ! awk -v v="$wc" -v t="$TAU" 'BEGIN{exit !(v >= t)}'; then
+if [ "$shape3_ask" = "1" ] && [ "${wc:--}" != "-" ]; then
+  if [ "$wc_hit" != "1" ]; then
     log watch_none "$wc" false
   elif [ "$running" = "0" ]; then
     if [ "$shape3_blocks" = "1" ]; then
@@ -810,8 +936,8 @@ if [ "$shape3_ask" = "1" ] && [ -n "${wc:-}" ]; then
       nudge "it promises to watch an external result, but nothing is running in the background"
     fi
     log unwatched "$wc" false
-  elif [ -n "${wm:-}" ]; then
-    if awk -v v="$wm" -v t="$TAU" 'BEGIN{exit !(v >= t)}'; then
+  elif [ "${wm:--}" != "-" ]; then
+    if [ "$wm_hit" = "1" ]; then
       if [ "$watch_judge_blocks" = "1" ]; then
         log unwatched "$wm" true
         nudge "it promises to watch an external result, and nothing that is running corresponds to it"
@@ -824,24 +950,9 @@ if [ "$shape3_ask" = "1" ] && [ -n "${wc:-}" ]; then
 fi
 [ "$jev_shapes" = "1" ] || exit 0
 
-# A score must be a number in [0,1]. A character allowlist would admit "2" or
-# "1.2.3", and a score of 2 clears any threshold — malformed input must not be
-# able to block. One that is missing counts as 0, so the other is still judged.
-read -r na bp <<<"$(jq -r '
-  [(.answers.no_action.noul), (.answers.broken_promise.noul)]
-  | map(if type == "number" and . >= 0 and . <= 1 then . else "-" end) | @tsv
-' "$out" 2>/dev/null)"
 [ "${na:--}" = "-" ] && [ "${bp:--}" = "-" ] && exit 0
-[ "$na" = "-" ] && na=0
-[ "$bp" = "-" ] && bp=0
 
-fired=$(awk -v a="$na" -v b="$bp" -v t="$TAU" 'BEGIN{
-  if (a >= t && a >= b) print "no_action";
-  else if (b >= t) print "broken_promise";
-}')
-score=$(awk -v a="$na" -v b="$bp" 'BEGIN{print (a>b?a:b)}')
-
-[ -n "$fired" ] || { log none "$score" false; exit 0; }
+[ "$fired" != "none" ] || { log none "$score" false; exit 0; }
 
 if [ "$jev_blocks" = "1" ]; then
   log "$fired" "$score" true

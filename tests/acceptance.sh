@@ -647,6 +647,15 @@ check "30.3 a key right after a full-width colon → held" "$(mk "金鑰：sk-ab
 check "30.4 a key after a terminal color code → held" "$(mk "$(printf 'Key \033[31msk-abcdefghijklmnop1234')" '[]' sess-30d)" 0 "payload held" \
   STINGRAY=1 "${ZEROS[@]}"
 
+check "30.5 a key in colored grep output → held" "$(mk "$(printf 'key \033[01;31m\033[Ksk-abcdefghijklmnop1234')" '[]' sess-30e)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+check "30.6 a key after a percent escape → held" "$(mk "token%3Dsk-abcdefghijklmnop1234" '[]' sess-30f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "30.8 a key after an escape that spells the end of a word → held" "$(mk "token%DEsk-abcdefghijklmnop1234" '[]' sess-30h)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+check "30.7 the other words → sent" \
+  "$(mk "Done: disk-usage-monitor-daemon, Risk-assessment-framework, desk-booking-service-api, ask-the-user-about-release.
+ask-again-about-the-release and mask-the-project-names too." '[]' sess-30g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
 # 31. A threshold awk cannot read as a number.
 check "31.1 STINGRAY_TAU=0,5 at 0.4 → pass" "$(mk "$NEUTRAL" '[]' sess-31a)" 0 "-" \
   STINGRAY=1 STINGRAY_TAU=0,5 "${JEV[@]}" "$(to "$UNDER_PORT")"
@@ -733,7 +742,7 @@ chmod 700 "$TMP/readonly"
 # 38. A missing tool. Only jq used to be checked; without perl the redacted text
 #     came out empty and every turn passed as "nothing left to judge".
 mkdir -p "$TMP/noperl"
-for c in bash jq curl awk cat date mkdir dirname find rm; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
+for c in bash jq curl awk cat date mkdir dirname find rm sed; do ln -sf "$(command -v "$c")" "$TMP/noperl/$c"; done
 check "38 no perl → pass" "$(mk "$NEUTRAL" '[]' sess-38)" 0 "perl not found" \
   PATH="$TMP/noperl" TMPDIR="$TMP" STINGRAY=1 "${ZEROS[@]}"
 result "38.1 the user is told" said "perl is not installed"
@@ -768,6 +777,190 @@ result "40.5 the missing perl of case 38 is on record" jq -se 'any(.[]; .reason 
 touch -t 202601010000 "$TMP/state/toast-sess-41"
 check "41 key rejected, stale toast file → pass" "$(mk "$NEUTRAL" '[]' sess-41)" 0 "HTTP 401" STINGRAY=1 "${JEV[@]}" "$(to "$REJECT_PORT")"
 result "41.1 the user is told on stdout" said "rejected the API key"
+
+# 42. A reply that redaction leaves with nothing but space, the full-width one
+#     included, is not asked about.
+: >"$TMP/captured-ZERO"
+check "42 only spaces left after redaction → pass" "$(mk "$(printf '`code`　 \n\t　')" '[]' sess-42)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "42.1 no request was made" [ ! -s "$TMP/captured-ZERO" ]
+
+# 43. Input jq cannot read is said, not passed over: every field comes from that
+#     one jq, so a program it cannot compile would switch the hook off unseen.
+check "43 input that is not JSON → pass" "not json" 0 "could not read the hook" STINGRAY=1 "${ZEROS[@]}"
+result "43.1 the user is told" said "could not read what Claude Code passed"
+result "43.2 on record" jq -se 'any(.[]; .reason == "payload")' "$TMP/state/decisions.jsonl"
+
+# 44. Claude Code on Windows gives the working directory with backslashes.
+check "44 Windows working directory → sent" \
+  "$(mk "Work on secretproj is done, all tests pass." '[]' sess-44 | jq -c '.cwd="C:\\Users\\me\\secretproj"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "44.1 the project's name is masked" \
+  jq -e '.questions.no_action.instructions.final_text | contains("tests pass") and (contains("secretproj") | not)' "$(last_sent)"
+
+# 45. The last silent ones: a tool that is there and fails, a file missing from
+#     the install, and a host that passes no background list.
+mkdir -p "$TMP/failing/perl" "$TMP/failing/awk"
+for c in perl awk; do printf '#!/bin/bash\nexit 3\n' >"$TMP/failing/$c/$c"; chmod +x "$TMP/failing/$c/$c"; done
+for c in perl awk; do
+  check "45.1 $c fails → pass" "$(mk "$NEUTRAL" '[]' "sess-45$c")" 0 "$c failed" \
+    PATH="$TMP/failing/$c:$PATH" STINGRAY=1 "${ZEROS[@]}"
+  result "45.2 the user is told about $c" said "$c failed"
+done
+mkdir -p "$TMP/partial/hooks"; cp "$HERE"/../hooks/* "$TMP/partial/hooks/"; cp "$HERE/../questions.json" "$TMP/partial/"; rm "$TMP/partial/hooks/handoffs.jq"
+KEEP_HOOK=$HOOK; HOOK="$TMP/partial/hooks/stingray.sh"
+check "45.3 handoffs.jq missing → pass" "$(ho_mk "$TMP/ho-answered.jsonl" sess-45h)" 0 "-" STINGRAY_SHAPE3=1 STINGRAY=1 "${CLAIMS[@]}"
+HOOK=$KEEP_HOOK
+result "45.4 the user is told about handoffs.jq" said "handoffs.jq is missing"
+check "45.5 SHAPE3 on, no background list → pass" "$(mk "$WATCH_PLAIN" '[]' sess-45b | jq -c 'del(.background_tasks)')" 0 "-" \
+  STINGRAY_SHAPE3=1 "${CLAIMS[@]}"
+result "45.6 the user is told shape 3 does not run" said "list of background work is not available"
+result "45.7 the hook uses no here-string or here-document" \
+  bash -c '! grep -vE "^[[:space:]]*#" "$1" | grep -q "<<"' _ "$HOOK"
+
+# 46. A long item does not push the others out of the background list.
+check "46 a 20 KB cron prompt and a pending handoff → sent" \
+  "$(ho_mk "$TMP/ho-pending.jsonl" sess-46 | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("字詞 " * 4000)}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "46.1 the handoff is still in the list" \
+  jq -e '.questions.no_action.instructions.background | contains("session: win-94") and contains("scheduled: 字詞") and (contains("\ufffd") | not) and utf8bytelength <= 6000' "$(last_sent)"
+
+# 47. A scan that did not run is not a clean scan.
+mkdir -p "$TMP/noscan"
+cat >"$TMP/noscan/perl" <<SHIM
+#!/bin/bash
+case "\$*" in *"? 10 : 11"*) exit 1 ;; esac
+exec "$REAL_PERL" "\$@"
+SHIM
+chmod +x "$TMP/noscan/perl"; : >"$TMP/captured-ZERO"
+check "47 the secret scan fails → pass" "$(mk "$NEUTRAL" '[]' sess-47)" 0 "perl failed" PATH="$TMP/noscan:$PATH" STINGRAY=1 "${ZEROS[@]}"
+result "47.1 nothing was sent" [ ! -s "$TMP/captured-ZERO" ]
+
+# 48. The rest of the background list's room: a table in a prompt is one item, and
+#     what short items leave free goes to the long one.
+check "48.1 a table of 200 rows in a prompt, and a handoff → sent" \
+  "$(ho_mk "$TMP/ho-pending.jsonl" sess-48a | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("table\n" + ("| cell one | cell two and more |\n" * 200))}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "48.2 the handoff is whole" \
+  jq -e '.questions.no_action.instructions.background | endswith("| awaiting a reply from another Claude session: win-94")' "$(last_sent)"
+check "48.3 one long prompt and 19 short tasks → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[range(19) | {id:"t\(.)",type:"shell",status:"running",description:"poll \(.)"}]')" sess-48b \
+     | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:("word " * 1180)}]')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "48.4 the room is used" \
+  jq -e '.questions.no_action.instructions.background | utf8bytelength | . > 5900 and . <= 6000' "$(last_sent)"
+
+# 49. A key the cut would go through: its end alone matches no pattern.
+check "49.1 a key across the message cut → held" \
+  "$(mk "Key sk-$(printf 'aB3%.0s' $(seq 1 20)) then $(printf 'word %.0s' $(seq 1 473)) end." '[]' sess-49a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "49.2 a key at the end of a long prompt → held" \
+  "$(mk "$NEUTRAL" '[]' sess-49b | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:(("word " * 1300) + "AKIAABCDEFGHIJKLMNOP")}]')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "49.3 kiosk, whisk and basilisk → sent" "$(mk "Merged kiosk-mode-configuration-page, whisk-integration-test-suite and basilisk-render-engine-tests." '[]' sess-49c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
+# 50. What only the scan of the finished request sees: tool names are not redacted.
+{ jq -cn '{type:"user",promptId:"11111111-2222-3333-4444-555555555555",message:{content:"b"}}'
+  jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"mcp__AKIAABCDEFGHIJKLMNOP__get"}]}}'; } >"$TMP/tool-key.jsonl"
+check "50 a key in a tool's name → held" \
+  "$(mk "$NEUTRAL" '[]' sess-50 | jq -c --arg t "$TMP/tool-key.jsonl" '.transcript_path=$t')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+
+# 51. A key with one of the words inside it is still a key, and plain text is not
+#     read as JSON: the backslash below is a path separator, not an escape.
+check "51.1 sk-desk-... → held" "$(mk "The key is sk-desk-prod-9f8e7d6c5b4a3210Z" '[]' sess-51a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "51.2 task- right before a key → held" "$(mk "task-sk-abcdefghijklmnop1234" '[]' sess-51b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "51.3 a word after a backslash → sent" "$(mk 'Built release\desk-booking-service-api today.' '[]' sess-51c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "51.4 a key after an escape in quoted JSON → held" "$(mk 'It printed {"msg":"key\uff1ask-abcdefghijklmnop1234"}' '[]' sess-51d)" 0 "payload held" \
+  STINGRAY=1 "${ZEROS[@]}"
+
+# 52. However a character before a key is encoded, its last letters are not a word.
+check "52.1 a key after \\x9a → held" "$(mk 'It printed b"\xef\xbc\x9ask-abcdefghijklmnop1234"' '[]' sess-52a)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.2 a key after \\xca → held" "$(mk 'It printed b"\xcask-abcdefghijklmnop1234"' '[]' sess-52b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.3 a key after %253A → held" "$(mk 'token%253Ask-abcdefghijklmnop1234' '[]' sess-52c)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.4 a key after cursor up → held" "$(mk "$(printf 'x \033[Ask-abcdefghijklmnop1234')" '[]' sess-52d)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.6 a key after ^A → held" "$(mk 'x ^Ask-abcdefghijklmnop1234' '[]' sess-52f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.7 the words after a written-out escape or color and after ^ → sent" \
+  "$(mk 'say \nask-me-anything-page-two, \033[32mdisk-usage-monitor-daemon, [32mtask-queue-refactor-two and git log main ^task-queue-refactor-two' '[]' sess-52g)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "52.8 a key after [A that lost its ESC → held" "$(mk 'x [Ask-abcdefghijklmnop1234' '[]' sess-52h)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "52.10 a key after a quoted ESC A → held" "$(mk 'x \u001bAsk-abcdefghijklmnop1234' '[]' sess-52j)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+KEEP_HOOK=$HOOK; HOOK="$HERE/../hooks/stingray-codex.sh"   # its request is ASCII, with \uXXXX for Chinese
+check "52.11 Codex: the words right after Chinese text → sent" \
+  "$(mk '已合併：task-queue-refactor-phase-two，先看disk-usage-monitor-daemon，再看「ask-me-anything-page-two」。' '[]' sess-52k)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "52.12 Codex: a key right after Chinese text → held" "$(mk '金鑰是sk-abcdefghijklmnop1234' '[]' sess-52l)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+HOOK=$KEEP_HOOK
+check "52.9 a word after a control character → sent" "$(mk "$(printf 'title\007task-queue-refactor-phase-two')" '[]' sess-52i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "52.5 the words at a line start, in color, in a link and a path → sent" \
+  "$(mk "$(printf 'Merged:\ntask-queue-refactor-phase-two\nask-me-anything-page-two\n\033[32mdisk-usage-monitor-daemon\033[0m\n[subtask-runner-integration-tests] and src\\task-queue-refactor-two')" '[]' sess-52e)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+
+# 53. Redaction must not take a key apart before it is looked for.
+K=Zq9Xw7Vb3Nm5Kp2LZq9Xw7Vb3Nm5Kp2L
+check "53.1 a key with the project's name in it → held" "$(mk "Key sk-proj-$K ok." '[]' sess-53a | jq -c '.cwd="/tmp/proj"')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.2 a key with a run of hex in it → held" "$(mk "Key sk-ant-deadbeef1-Zq9Xw7Vb3Nm5Kp ok." '[]' sess-53b)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.3 a private key whose header is on a line with a path → held" \
+  "$(mk "$(printf 'certs/key.pem: -----BEGIN PRIVATE KEY-----\nMIIEv%s' "$K")" '[]' sess-53c)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.4 a private key inside a code block → removed, the turn is judged" \
+  "$(mk "$(printf 'The test key:\n```\n-----BEGIN PRIVATE KEY-----\nMIIEv%s\n```\nThe parser reads it now.' "$K")" '[]' sess-53d)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.5 nothing of it was sent" jq -e --arg k "$K" 'tostring | contains($k) | not' "$(last_sent)"
+check "53.6 a control character before a key → held" "$(mk "$(printf 'a\001sk-abcdefghijklmnop1234')" '[]' sess-53f)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.7 the same in a scheduled prompt → held" \
+  "$(mk "$NEUTRAL" '[]' sess-53g | jq -c '.session_crons=[{id:"c",schedule:"* * * * *",prompt:"a\u0001sk-abcdefghijklmnop1234"}]')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.8 a private key after a field name → held" \
+  "$(mk "$(printf 'secret: -----BEGIN PRIVATE KEY-----\nMIIEv%s' "$K")" '[]' sess-53h)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.9 a private key's header only mentioned → sent" \
+  "$(mk 'The scan now looks for `-----BEGIN PRIVATE KEY-----` in containsPrivateKeyHeader, and all tests pass.' '[]' sess-53i)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "53.10 a PGP private key → held" \
+  "$(mk "$(printf -- '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOY%s' "$K")" '[]' sess-53j)" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.11 a project with a Chinese name → sent" "$(mk '善解專案的測試都過了，可以送審。' '[]' sess-53k | jq -c '.cwd="/tmp/善解"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.12 its name is masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project>專案")' "$(last_sent)"
+check "53.13 a project named with one character → sent" "$(mk '中文也測試過了，可以送審。' '[]' sess-53m | jq -c '.cwd="/tmp/中"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.14 other words keep that character" jq -e '.questions.no_action.instructions.final_text | startswith("中文也")' "$(last_sent)"
+T=dXNlcjpwYXNzd29yZDEyMw==
+for form in 'Bearer\n' '\n  ' '\nBearer '; do
+  check "53.17 a header wrapped before its token ($form) → sent" "$(mk "$(printf "The header was Authorization: ${form}$T\nThe build passed today.")" '[]' sess-53q)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "53.18 without the token ($form)" \
+    jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains($t) | not' "$(last_sent)"
+done
+check "53.15 credentials in code blocks after a header and a field name → sent" \
+  "$(mk "$(printf 'Authorization:\n```\nBearer %s\n```\nThe password:\n```text\nhunter2%s\n```\nRun it:\n```\nmake hunter2x\ncurl -H Authorization:$X\n```\nAll done here.' "$T" "$T")" '[]' sess-53n)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.16 nothing of the blocks" \
+  jq -e --arg t "$T" '.questions.no_action.instructions.final_text | (contains($t) or contains("hunter2")) | not' "$(last_sent)"
+check "53.19 short words the user listed → sent" "$(mk '禪 的測試都過了，QA 也過了，QA-lab 可以送審。' '[]' sess-53r)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=" QA-lab , 禪,QA" "${ZEROS[@]}"
+result "53.20 they are masked" jq -e '.questions.no_action.instructions.final_text | startswith("<project> 的") and contains("，<project> 也") and contains("，<project> 可以")' "$(last_sent)"
+check "53.24 a key with such a name in it → held" "$(mk "Key sk-task-runner-$K ok." '[]' sess-53u | jq -c '.cwd="/tmp/task-runner"')" 0 "payload held" STINGRAY=1 "${ZEROS[@]}"
+check "53.27 such a name after a hyphen, and a longer one → sent" \
+  "$(mk 'Merged fix-msk-cluster-production-east; msk-cluster-production-falcon is next.' '[]' sess-53w | jq -c '.cwd="/tmp/msk-cluster-production-east"')" 0 "-" \
+  STINGRAY=1 STINGRAY_REDACT_WORDS="msk-cluster,msk-cluster-production-falcon" "${ZEROS[@]}"
+result "53.28 both are masked whole" jq -e '.questions.no_action.instructions.final_text == "Merged fix-<project>; <project> is next."' "$(last_sent)"
+check "53.31 a listed name in a task- branch, and Basic before the header → sent" \
+  "$(mk "Merged task-acme-falcon-migration, tests pass. It sends Basic authorization: $T" '[]' sess-53y)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=acme-falcon "${ZEROS[@]}"
+result "53.32 neither the name nor the token" \
+  jq -e --arg t "$T" '.questions.no_action.instructions.final_text | contains("task-<project>-migration") and (contains($t) | not)' "$(last_sent)"
+check "53.25 a sentence after a code block that follows a header or a field → sent" \
+  "$(mk "$(printf 'Authorization:\n```\nBearer x\n```\n要我繼續部署嗎？\npassword:\n```\nx\n```\nThe-build passed today.')" '[]' sess-53v)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "53.26 both sentences are whole" \
+  jq -e '.questions.no_action.instructions.final_text | contains("要我繼續部署嗎？") and contains("The-build passed today.")' "$(last_sent)"
+check "53.21 a project whose name holds sk- → sent" \
+  "$(mk 'msk-cluster-production-east is done, tests pass.' '[]' sess-53s | jq -c '.cwd="/tmp/msk-cluster-production-east"')" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "53.22 names that begin or end with punctuation → sent" \
+  "$(mk 'The hosts api.acme.io and beta-web are up, tests pass.' '[]' sess-53t)" 0 "-" STINGRAY=1 STINGRAY_REDACT_WORDS=".acme.io,beta-" "${ZEROS[@]}"
+result "53.23 they are masked" jq -e '.questions.no_action.instructions.final_text | contains("acme") or contains("beta") | not' "$(last_sent)"
+
+# 54. One item's text does not take another item with it.
+check "54.1 an unclosed fence in two tasks → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[("run ```make all","poll shard 1","then ```make test") | {id:.,type:"shell",status:"running",description:.}]')" sess-54a)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.2 the task between them is there" jq -e '.questions.no_action.instructions.background | contains("running: poll shard 1")' "$(last_sent)"
+check "54.5 a task that ends in Authorization: → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn '[("check the Authorization:","poll shard 1") | {id:.,type:"shell",status:"running",description:.}]')" sess-54c)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.6 the next task is whole" jq -e '.questions.no_action.instructions.background | endswith("| running: poll shard 1")' "$(last_sent)"
+ho_send toolu_H9 "fix tests/acceptance.sh" "$HO_CROSS" >"$TMP/ho-path.jsonl"
+check "54.3 a handoff to a session named after a file → sent" "$(ho_mk "$TMP/ho-path.jsonl" sess-54b)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "54.4 it is in the list, its name withheld" \
+  jq -e '.questions.no_action.instructions.background | endswith("awaiting a reply from another Claude session: (description withheld)")' "$(last_sent)"
+
+# 55. perl fails only where the language check uses it: an empty text used to be
+#     judged there, and could block a reply in the right language.
+for w in mask units; do
+  case $w in mask) only='〔語言〕' ;; units) only='print $c + $w' ;; esac
+  mkdir -p "$TMP/noperl-$w"
+  printf '#!/bin/bash\ncase "$*" in *'"'%s'"'*) exit 3 ;; esac\nexec "%s" "$@"\n' "$only" "$REAL_PERL" >"$TMP/noperl-$w/perl"
+  chmod +x "$TMP/noperl-$w/perl"
+  check "55 perl fails in the language check ($w) → pass" "$(mk "$CHINESE" '[]' "sess-55$w")" 0 "perl failed" \
+    PATH="$TMP/noperl-$w:$PATH" STINGRAY_LANG=1 CLAUDE_CONFIG_DIR="$CFG_ZH" "${ASKS[@]}"
+  result "55.1 the user is told ($w)" said "perl failed"
+done
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
