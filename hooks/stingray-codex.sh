@@ -32,6 +32,10 @@ if [ -n "$plugin_data" ] && [ -z "${STINGRAY_STATE_DIR:-}" ]; then
   export STINGRAY_STATE_DIR="$plugin_data"
 fi
 
+# Set when Codex was started from inside Claude Code, and naming that session's
+# project, not this one.
+unset CLAUDE_PROJECT_DIR
+
 err=$(mktemp) || exit 0
 trap 'rm -f "$err"' EXIT
 # Keep the shared Claude hook byte-for-byte unchanged. Windows jq can emit

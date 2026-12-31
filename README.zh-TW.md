@@ -60,7 +60,7 @@ claude：  〔改設定、跑測試〕
 
 攔下收尾時送出的提示為固定字串，輸出至 stderr，並非針對個案生成的批評。提示提供三種因應方式：完成工作、啟動輪詢，或具體說明卡在哪個決策。
 
-形狀 4 從 Claude Code 的設定讀 `language`，順序是專案的 `.claude/settings.local.json`、專案的 `.claude/settings.json`，最後是 `CLAUDE_CONFIG_DIR` 底下的使用者 `settings.json`，再請 Jev 判斷最後一則訊息的正文是不是用這個語言寫的。任何目標語言都可以；`zh-TW` 這類常見代碼會轉成名稱「繁體中文（台灣，zh-TW）」再送，Jev 讀名稱遠比讀代碼可靠。提示會要求用該語言把同一則訊息重寫一次，code 與識別字維持原樣。
+形狀 4 從 Claude Code 的設定讀 `language`，順序是 session 啟動時所在專案的 `.claude/settings.local.json`、專案的 `.claude/settings.json`，最後是 `CLAUDE_CONFIG_DIR` 底下的使用者 `settings.json`，再請 Jev 判斷最後一則訊息的正文是不是用這個語言寫的。任何目標語言都可以；`zh-TW` 這類常見代碼會轉成名稱「繁體中文（台灣，zh-TW）」再送，Jev 讀名稱遠比讀代碼可靠。提示會要求用該語言把同一則訊息重寫一次，code 與識別字維持原樣。
 
 只有正文夠多時才會問：拿掉 code、inline code、URL、引用區塊與路徑之後至少 12 個單位，漢字、假名、韓文各算一個，其他文字系統以字詞計。沒有這個下限時，一行測試結果會被判定「不是中文」──說得沒錯，但沒有用。
 
@@ -276,7 +276,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 最小的設定是單獨開 `STINGRAY_SHAPE3=1`：每一輪一個題目，問回覆有沒有承諾要盯著什麼。背景有東西在跑時，同一次請求會再帶第二題（`watch_mismatch`），而且連同工具清單與背景狀態一起送出；即使 `STINGRAY_SHAPE3_JUDGE` 沒開，也會問、也會記錄。
 
-其餘參數設定：`STINGRAY_TAU`（0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串）、`STINGRAY_TRANSCRIPT_TAIL_BYTES`（128 MiB：在 transcript 最後這麼多位元組裡找這一輪的開頭；這一輪開始得更早，或內容超過 32 MiB 時，工具清單會以「無法取得」送出），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
+其餘參數設定：`STINGRAY_TAU`（0.5；須為大於 0 且不超過 1 的小數，其他值一律當成 0.5）、`STINGRAY_TIMEOUT`（6 秒）、`STINGRAY_MAX_BLOCKS`（連續上限 3 次）、`STINGRAY_STATE_DIR`（`~/.local/state/stingray`）、`STINGRAY_REDACT_WORDS`（額外指定遮蔽字串）、`STINGRAY_TRANSCRIPT_TAIL_BYTES`（128 MiB：在 transcript 最後這麼多位元組裡找這一輪的開頭；這一輪開始得更早，或內容超過 32 MiB 時，工具清單會以「無法取得」送出），以及 `STINGRAY_JEV_MODEL`（`jev-1.16.0`，釘死版本以避免分類器無預警變更）。
 
 ## 什麼東西會離開你的電腦
 
@@ -299,7 +299,7 @@ CI 只跑 Linux 與 macOS。Windows 上有使用者透過 Git Bash 執行，但�
 
 請求送出前會經過兩道憑證防護：
 1. 遮蔽管線第一階段移除 `Authorization` 標頭、獨立的 Bearer 或 Basic 權杖、名稱為 `api_key`、`auth_token`、`secret`、`password` 的欄位，以及 `github_pat_`。
-2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。一旦命中即刻取消發送，該對話輪次正常結束。
+2. 發送前掃描 payload，檢查是否含有 `sk-`、`gh[pousr]_`、`github_pat_`、`AKIA` 或 PEM 標頭。只是以 `sk` 結尾的字（例如 `task-…`）不算。一旦命中即刻取消發送，該對話輪次正常結束。
 
 ### 檢視實際送出的內容
 
