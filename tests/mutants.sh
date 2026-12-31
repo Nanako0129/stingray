@@ -24,7 +24,23 @@ pass=0; fail=0
 # hooks/, default stingray.sh]: the anchor
 # must still be present in the hook, so a refactor that moves the code under
 # test fails loudly here instead of quietly disarming the mutant.
+#
+# Four run at a time; the results print in the order written below.
+names=()
 mutate() {
+  local group="${2%% *}"; group="${group%%.*}"
+  local base="$TMP/base-$group"
+  # Only the case's own group runs (8.9 needs 8.8; L12.1 needs L12): the whole
+  # of acceptance.sh per mutant took over two minutes. The group runs once on
+  # the real hook first, because a case that fails there would "catch" every
+  # mutant.
+  [ -f "$base" ] || ACCEPT_ONLY="$group[. ]" bash "$ROOT/tests/acceptance.sh" >"$base" 2>&1
+  names+=("$1")
+  run_mutant "$base" "$group[. ]" "$@" >"$TMP/$1.result" 2>&1 &
+  [ $((${#names[@]} % 4)) -ne 0 ] || wait
+}
+run_mutant() {
+  local base="$1" only="$2"; shift 2
   local name="$1" want_case="$2" anchor="$3" replacement="$4" file="${5:-stingray.sh}"
   local dir="$TMP/$name"
   mkdir -p "$dir"
@@ -39,14 +55,22 @@ if anchor not in text:
     sys.exit(f"mutant anchor not found, the hook changed shape: {anchor!r}")
 path.write_text(text.replace(anchor, replacement, 1))
 PY
-  [ $? -eq 0 ] || { fail=$((fail+1)); printf '  FAIL  %s — could not build mutant\n' "$name"; return; }
+  [ $? -eq 0 ] || { printf '  FAIL  %s — could not build mutant\n' "$name"; return; }
+  # A mutant that does not parse fails cases too, for a reason that proves
+  # nothing: bash exits 2 on a syntax error, the code that means "block".
+  case "$file" in
+    *.sh) /bin/bash -n "$dir/hooks/$file" 2>/dev/null ;;
+    *.jq) jq -rs --arg pid x -f "$dir/hooks/$file" </dev/null >/dev/null 2>&1 ;;
+  esac || { printf '  FAIL  %s — the mutant does not parse\n' "$name"; return; }
 
   local out="$TMP/$name.out"
-  bash "$dir/tests/acceptance.sh" >"$out" 2>&1
+  if ! grep -qE "^  ok    $want_case" "$base"; then
+    printf '  FAIL  %-22s case %s does not pass on the real hook\n' "$name" "$want_case"; return
+  fi
+  ACCEPT_ONLY="$only" bash "$dir/tests/acceptance.sh" >"$out" 2>&1
   if grep -qE "^  FAIL  $want_case" "$out"; then
-    pass=$((pass+1)); printf '  ok    %-22s case %s fails, as it must\n' "$name" "$want_case"
+    printf '  ok    %-22s case %s fails, as it must\n' "$name" "$want_case"
   else
-    fail=$((fail+1))
     printf '  FAIL  %-22s case %s still passed against a broken hook\n' "$name" "$want_case"
     printf '        (that case cannot catch the mistake it exists for)\n'
   fi
@@ -140,6 +164,35 @@ mutate "cut-splits-char" "L11" \
 mutate "body-in-argv" "L12.1" \
   '--data-binary @- "$ENDPOINT"' \
   '-d "$body" "$ENDPOINT"'
+
+# Mutants for cases 20–28. Every one of these passed all the suites until
+# 2026-12-31, the first two with STINGRAY=1 never blocking on shapes 1 and 2.
+mutate "off-still-sends" "1 " '[ "$MODE" = "off" ] && exit 0' ':'
+mutate "reentry-ignored" "2 " '[ "$(j '"'.stop_hook_active'"')" = "true" ] && exit 0' ':'
+mutate "jev-never-blocks" "20.1" 'if [ "$jev_blocks" = "1" ]; then' 'if false; then'
+mutate "broken-promise-dead" "20.2" 'else if (b >= t) print' 'else if (0) print'
+mutate "tau-strict" "20.1" 'STINGRAY_TAU:-0.5' 'STINGRAY_TAU:-0.9'
+mutate "tau-loose" "20.3" 'STINGRAY_TAU:-0.5' 'STINGRAY_TAU:-0.3'
+mutate "abs-path-sent" "21.1" 'next if m{(?:/Users/' 'next if 0 && m{(?:/Users/'
+mutate "rel-path-sent" "21.2" 'next if m{\b[\w.-]+/[\w./-]+' 'next if 0 && m{\b[\w.-]+/[\w./-]+'
+mutate "secret-scan-off" "22.1" "if printf '%s' \"\$body\" | grep -qE" "if false && printf '%s' \"\$body\" | grep -qE"
+mutate "any-endpoint" "22.2" '  https://*) ;;' '  http*://*) ;;'
+mutate "no-size-cut" "22.4" '| tail -c 2400 |' '|'
+mutate "claim-range-unchecked" "23.1" '.answers.watch_claim.noul
+  | select(type == "number" and . >= 0 and . <= 1)' '.answers.watch_claim.noul'
+mutate "lang-range-unchecked" "23.2" '.answers.wrong_language.noul
+  | select(type == "number" and . >= 0 and . <= 1)' '.answers.wrong_language.noul'
+mutate "any-answer-ends-it" "24.1" '(($answered[$snd.to] // -1) < $snd.k)' '($answered[$snd.to] == null)' handoffs.jq
+mutate "completed-is-running" "24.4" 'select(.status=="running")' 'select(true)'
+mutate "uncounted-block" "25" '2>/dev/null >"$count_file" || exit 0' '2>/dev/null >"$count_file" || :'
+mutate "key-file-typo" "26" '/.config/typesafe/api_key' '/.config/typesafe/apikey'
+mutate "hash-of-the-body" "27.1" 'qset_hash=$(jq -cS . "$QUESTIONS"' 'qset_hash=$(printf "%s" "$body"'
+
+wait
+for n in "${names[@]}"; do
+  cat "$TMP/$n.result"
+  if grep -q '^  ok ' "$TMP/$n.result"; then pass=$((pass+1)); else fail=$((fail+1)); fi
+done
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

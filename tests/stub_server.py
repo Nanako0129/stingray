@@ -15,6 +15,9 @@ proven without anything leaving the machine.
                                               1.0 and everything else at 0.0
     stub_server.py wronglang <portfile>       answer 200 scoring wrong_language
                                               at 1.0 and everything else at 0.0
+    stub_server.py scores <portfile> <out> <question=score,...>
+                                              like record, scoring the named
+                                              questions as given
 
 Record mode is how "what would actually leave this machine" gets measured: by
 capturing the bytes the shipped hook really sends, rather than by re-running a
@@ -32,7 +35,7 @@ import threading
 # --list-modes. The docstring above is prose and can go stale; anything checking
 # these names must read them from here, or it is comparing one comment with
 # another.
-MODES = ("hang", "401", "record", "badscore", "mismatch", "claimonly", "wronglang")
+MODES = ("hang", "401", "record", "badscore", "mismatch", "claimonly", "wronglang", "scores")
 
 if sys.argv[1:2] == ["--list-modes"]:
     print("\n".join(MODES))
@@ -45,6 +48,8 @@ outfile = sys.argv[3] if len(sys.argv) > 3 else None
 HIGH = {"mismatch": {"watch_claim", "watch_mismatch"},
         "claimonly": {"watch_claim"},
         "wronglang": {"wrong_language"}}
+SCORES = {k: float(v) for k, v in
+          (kv.split("=") for kv in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if kv)}
 lock = threading.Lock()
 
 srv = socket.socket()
@@ -93,7 +98,7 @@ def read_request(conn):
 def serve(conn):
     """Handle one connection according to the mode this stub was started in."""
     try:
-        if mode == "record":
+        if mode in ("record", "scores"):
             body = read_request(conn)
             with lock, open(outfile, "a") as fh:
                 fh.write(body.decode("utf-8", "replace") + "\n")
@@ -101,7 +106,7 @@ def serve(conn):
                 names = list(json.loads(body).get("questions", {}))
             except (ValueError, AttributeError):
                 names = []
-            conn.sendall(ok_response({"answers": {n: {"noul": 0.0} for n in names}}))
+            conn.sendall(ok_response({"answers": {n: {"noul": SCORES.get(n, 0.0)} for n in names}}))
             return
         if mode == "badscore":
             # A well-formed 200 carrying an impossible probability. A hook that
