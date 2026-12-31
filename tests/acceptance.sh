@@ -962,6 +962,45 @@ for w in mask units; do
   result "55.1 the user is told ($w)" said "perl failed"
 done
 
+# 56. A credential however it is written. T has no shape that the final scan knows,
+#     so only the redaction keeps it in.
+n56=0
+cred() {  # cred <message, with %T% for the token>
+  n56=$((n56 + 1))
+  check "56.$n56 $(printf '%s' "$1" | tr '\n' ' ' | cut -c1-44) → sent" "$(mk "Done, all tests pass.
+${1//%T%/$T}" '[]' "sess-56-$n56")" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "56.$n56.1 without the token" jq -e --arg t "$T" '.questions.no_action.instructions.final_text
+    | startswith("Done, all tests pass.") and (contains($t) | not)' "$(last_sent)"
+}
+cred '**Authorization:** Bearer %T%'
+cred '{"Authorization": "Token %T%"}'
+cred 'Authorization: Digest username="bob", realm="r", response="%T%"'
+cred 'It was called with bearer %T% twice.'
+cred 'Basic password: %T%'
+cred 'password:
+```
+x
+```
+%T%'
+cred '~~~
+curl %T%
+~~~'
+cred '````md
+```sh
+deploy %T%
+```
+````'
+cred 'Run this:
+```
+deploy %T%'
+check "56.12 a wrapped token of letters only → sent" "$(mk 'The header was Authorization:
+  abcdefghijklmnopqrstuvwx' '[]' sess-56l)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "56.12.1 without the token" jq -e '.questions.no_action.instructions.final_text | contains("abcdefgh") | not' "$(last_sent)"
+P='Basic authentication works again. Authorization: the build passed today. The token count is 12000, and the password page of 2027-01-01 loads.'
+check "56.10 prose about credentials → sent" "$(mk "$P" '[]' sess-56p)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "56.11 with nothing more taken than before" \
+  jq -e '.questions.no_action.instructions.final_text == "Basic <redacted> works again. Authorization: <redacted> passed today. The token count is 12000, and the password page of 2027-01-01 loads."' "$(last_sent)"
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

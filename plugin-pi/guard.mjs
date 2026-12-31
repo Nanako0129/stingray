@@ -99,6 +99,11 @@ const HARD_SECRET_PATTERNS = Object.freeze([
   /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/@"'`<>]{1,64}:[^\s/@"'`<>]{1,128}@[^\s"'`<>)]+/i,
   /\bAuthorization\s*:\s*(?:Bearer|Basic|Token|ApiKey)\s+\S{6,}/i,
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/,
+  // Any other header value or lower-case bearer. The token has a digit and a
+  // letter, so that prose about authorization is not one.
+  /\bauthorization["'*_\s]*[:=|][\s"'*|`]*(?:[\w-]+\s+)?(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])[A-Za-z0-9._~+/=-]{8,}/i,
+  /\bauthorization["'*_\s]*[:=|][\s"'*|`]*[\w-]+\s+[\w-]+=["\w]/i,
+  /\bbearer\s+(?=[^\s"']*\d)[A-Za-z0-9._~+/=-]{12,}/i,
 ]);
 
 const SUSPICIOUS_ASSIGNMENT_RE =

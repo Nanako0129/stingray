@@ -583,7 +583,11 @@ redact_text() {
     # for the value, and what the block held was sent. \x03 stands where one was, so
     # that those rules do not take the sentence after it either.
     tr/\x03/ /;
+    # A longer or a ~~~ fence may hold a ``` one, so it goes before the pairs of ```.
+    # What is left at the start of a line opens a block that is never closed.
+    s/^[ \t]*(`{4,}|~{3,})[^\n]*\n(?:(?!\x02).)*?(?:^[ \t]*\1[`~]*[ \t]*$|(?=\n\x02)|\z)/ \x03 /gms;
     s/```(?:(?!\x02).)*?```/ \x03 /gs;     # fenced code blocks (paired, within one item)
+    s/^[ \t]*```[^`\n]*(?:\n(?:(?!\x02).)*?)?(?=\n\x02|\z)/ \x03 /gms;
     # Before those rules, which took this header and left the key. One with no key
     # after it is only a mention; a long name after that has no digit in it.
     exit 10 if /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?:(?!\x02).){0,200}?(?=[A-Za-z+\/]*[0-9])[A-Za-z0-9+\/]{20}/s;
@@ -625,6 +629,17 @@ redact_text() {
     # Before the rules that replace a part of a word: "sk-proj-..." in a folder
     # named proj, or a key with a run of hex, was cut in two and its rest sent.
     exit 10 if secret($_);
+    # What the rules for headers and fields above left of a credential: a token after
+    # a word that announces one, with quotes, asterisks or a line break between
+    # them. This runs last and only removes. Changing those rules instead let
+    # something else through each time (#36). A token has a digit and a letter, so
+    # that "basic authentication" stays.
+    my $gap = qr/[\s"\x27*_:=|,`{}()\[\]]{1,24}/;
+    my $tok = qr/(?=[^\s"\x27]*[0-9])(?=[^\s"\x27]*[A-Za-z])[A-Za-z0-9._~+\/=-]{8,}/;
+    my $who = qr/<redacted>|\b(?:bearer|basic|digest|negotiate|apikey|hawk)\b/i;
+    s/(<redacted>)(?:[\s,]*\b[\w-]+=(?:"[^"\n\x02]*"|[^\s,"]+))+/$1/g;
+    1 while s/((?:$who|\bauthorization\b(?=["\x27*\s]*[:=|]))$gap(?:(?:token|key|$who)\b$gap)?)$tok/$1<redacted>/gi;
+    s/(\b(?:token|secret|password|passwd|pwd|credentials?|api[_-]?key)["\x27*\s]*[:=]$gap?)$tok/$1<redacted>/gi;
     s/\b[0-9a-f]{7,40}\b/ /g;              # commit SHAs
     s/(?:#\d+|\bPR\s*\d+|\bissue\s*\d+)/ /gi;
     $mask->(0, @names);

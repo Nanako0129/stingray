@@ -309,8 +309,8 @@ Redaction strips fenced code, block quotes, inline code spans, and URLs. It drop
 A background list over 6,000 bytes has its items shortened to fit. Truncation occurs **after** redaction. Performing truncation first can split code fences, breaking delimiter balance and causing code blocks to leak.
 
 Before transmission, outbound bytes pass through two credential checks:
-1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`.
-2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Common words that end in `sk`, such as `task-…` and `disk-…`, do not count. The text is scanned before it is cut as well. Not caught: a key written straight after one of those words (`tasksk-…`), one broken over two lines, a private key whose `BEGIN` line stands alone in a code block, and a password or token in a code block that is never closed. Any match cancels the request and lets the turn proceed untouched.
+1. The redaction pipeline strips `Authorization` headers, bare Bearer or Basic tokens, fields named `api_key`, `auth_token`, `secret`, or `password`, and `github_pat_`. A last step removes what those leave behind: a word with a digit and a letter in it after `Authorization`, `Bearer`, `token` or a similar word, also in bold, in JSON or on the next line. A token of letters only can be missed there.
+2. A pre-flight scan checks outgoing bytes for `sk-`, `gh[pousr]_`, `github_pat_`, `AKIA`, and PEM headers. Common words that end in `sk`, such as `task-…` and `disk-…`, do not count. The text is scanned before it is cut as well. Not caught: a key written straight after one of those words (`tasksk-…`), one broken over two lines, and a private key whose `BEGIN` line stands alone in a code block. Any match cancels the request and lets the turn proceed untouched.
 
 ### Inspecting wire payloads
 
