@@ -93,7 +93,8 @@ const HARD_SECRET_PATTERNS = Object.freeze([
   /\bGOOGLE_APPLICATION_CREDENTIALS\s*[:=]\s*["']?[^\s"'`]{4,}["']?/i,
   /"type"\s*:\s*"service_account"/,
   /"private_key_id"\s*:\s*"[0-9a-f]{20,}"/i,
-  /\b[a-z0-9._-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com\b/i,
+  // One character before the @ is enough; a run there took 2 s on 20 KB.
+  /[a-z0-9._-]@[a-z0-9-]+\.iam\.gserviceaccount\.com\b/i,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb):\/\/[^\s"'`<>)]+@[^\s"'`<>)]+/i,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss):\/\/[^\s"'`<>)]*[?&](?:password|passwd|pwd|auth|token)=[^\s&"'`<>)]+/i,
   /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/@"'`<>]{1,64}:[^\s/@"'`<>]{1,128}@[^\s"'`<>)]+/i,
@@ -103,6 +104,46 @@ const HARD_SECRET_PATTERNS = Object.freeze([
 
 const SUSPICIOUS_ASSIGNMENT_RE =
   /\b[A-Z0-9_]+_(?:KEY|TOKEN|SECRET)\b["']?\s*[:=]|(?:["'])?\b(?:[A-Z0-9_]*_)?(?:api[_-]?key|apikey|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|signing[_-]?key|aws[_-]?secret[_-]?access[_-]?key|session[_-]?token|token|credential|cookie|secret|password|passwd|pwd|dsn|connection[_-]?string|database[_-]?url)\b(?:["'])?\s*[:=]\s*(?:"[^"\n]{6,}"|'[^'\n]{6,}'|[^"'\s,;}\n]{6,})/i;
+
+// Ways of writing a credential that the patterns above do not know. Only the
+// match is removed, once code blocks are gone, since the token may be a name: it
+// has a digit and a letter of its own and is ASCII, so that prose stays, also
+// Chinese prose with a number in it. Every run is bounded, as this blocks Pi's loop.
+const TOKEN = String.raw`(?=[A-Za-z._~+/=:-]{0,200}\d)(?=[\d._~+/=:-]{0,200}[A-Za-z])[A-Za-z0-9._~+/=:-]{8,}`;
+const VALUE = '(?=[!#-&(-{}~]{0,200}?\\d)(?=[!#-@[-`{}~]{0,200}[A-Za-z])[!#-&(-{}~]{8,}';
+const LABEL_END = String.raw`["'*_\\\s)\]]{0,60}[:=|]`;
+const NEAR = '[ \\t"\'*_:=|,`{}()[\\]\\\\<]';
+// Taken whole or not at all, or a run of "=" is tried again at each length.
+const gap = (name, least) => `(?=(?<${name}>${NEAR}{${least},80}))\\k<${name}>`;
+// On another line the token has to stand alone there, after a list mark at most.
+const FAR = `[\\s"'*_:=|,\`{}()[\\]\\\\<]{1,80}(?:(?<=[\\n ])(?:[-+]|\\d{1,2}\\.)[ \\t]{1,3})?`;
+const ALONE = '(?=[ \\t"\'`,;.)}\\]>]{0,24}(?:\\n|$))';
+const PAIR = String.raw`[\w-]{1,40}=(?:\\?"[^"\n]*"|[!#-+\--~]+)`;
+const AUTHORIZATION = `(?<![A-Za-z0-9])authorization${LABEL_END}`;
+const FIELD = String.raw`(?:(?<![\w-])[\w-]{0,40}?(?:token|secret|password|passwd|pwd|credential|cookie|(?:api|access|private|signing|secret)[ _-]?key)s?${LABEL_END}|\x04\s{0,60}[:=|])`;
+// Header parameters are joined by commas, and one is such as only a credential has.
+const HEADER_PARAMETERS = new RegExp(
+  String.raw`(${AUTHORIZATION}[^\n]{0,9}\b(?:digest|hawk|oauth|aws4-hmac-sha256)\b)((?:[ \t]{1,9}|[ \t]{0,9}\n[ \t]{0,40})${PAIR}(?:[ \t]{0,9},(?:[ \t]{0,9}|[ \t]{0,9}\n[ \t]{0,40})${PAIR})*)`,
+  'gi',
+);
+const CREDENTIAL_PARAMETER_RE = /(?<![\w-])(?:nonce|response|signature|cnonce|mac|oauth_\w+)=/i;
+// The first group is what stays.
+const LEFTOVER_CREDENTIALS = Object.freeze([
+  `((?:${AUTHORIZATION}|\\b(?:bearer|basic)\\b)(?:${gap('a', 0)}(?:bearer|basic|token|apikey|key|negotiate|oauth)\\b)?${gap('b', 1)})${TOKEN}`,
+  `((?:${AUTHORIZATION}|\\b(?:bearer|basic)\\b)(?:${gap('a', 0)}(?:bearer|basic|token|apikey|key|negotiate|oauth)\\b)?${FAR})${TOKEN}${ALONE}`,
+  `(${FIELD}${gap('a', 0)})${VALUE}`,
+  `(${FIELD}${FAR})${TOKEN}${ALONE}`,
+].map((source) => new RegExp(source, 'gi')));
+
+// A short mark and a space: the last check of the request takes six characters
+// without a space after "token:" for a value, and Chinese text has no spaces.
+function removeLeftoverCredentials(text) {
+  let s = text.replace(HEADER_PARAMETERS, (all, head, params) => (CREDENTIAL_PARAMETER_RE.test(params) ? `${head} <…> ` : all));
+  for (const pattern of LEFTOVER_CREDENTIALS) {
+    s = s.replace(pattern, (all, kept) => `${kept}<…> `);
+  }
+  return s.replace(/\x04/g, ' ');
+}
 
 const URL_RE =
   /\b(?:https?|ftp|ftps|sftp|ssh|git|ws|wss|file|s3|gs|az|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver|clickhouse|cockroachdb|ldap|ldaps):\/\/[\x21-\x7e]+|\bwww\.[\x21-\x7e]+/gi;
@@ -418,6 +459,8 @@ function redactText(rawText, cwd) {
 
   // Strip code blocks (multiline multi-backticks, ~~~, unclosed) and inline code first.
   s = stripFencedCodeBlocks(s);
+  // \x04 marks the place of a field name in backticks, for LEFTOVER_CREDENTIALS.
+  s = s.replace(/\x04/g, ' ').replace(/(?<!`)`[\w-]{0,40}(?:authorization|token|secret|password|key)`(?=\s{0,60}[:=|])/gi, '\x04');
   s = stripInlineCode(s);
 
   // Strip markdown block quotes.
@@ -448,6 +491,7 @@ function redactText(rawText, cwd) {
 
   // Mask private identifiers as in upstream plus email addresses.
   s = s.replace(EMAIL_RE, ' ');
+  s = removeLeftoverCredentials(s);
   s = s.replace(LONG_HEX_RE, ' ');
   s = s.replace(SHA_LOWER_RE, ' ');
   s = s.replace(ISSUE_PR_RE, ' ');

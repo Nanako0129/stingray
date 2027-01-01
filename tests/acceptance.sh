@@ -962,6 +962,124 @@ for w in mask units; do
   result "55.1 the user is told ($w)" said "perl failed"
 done
 
+# 56. A credential however it is written. T has no shape that the final scan knows,
+#     so only the redaction keeps it in.
+n56=0
+cred() {  # cred <message, with %T% for the token>
+  n56=$((n56 + 1)); : >"$TMP/captured-ZERO"   # so that no earlier request is read
+  check "56.$n56 $(printf '%s' "$1" | tr '\n' ' ' | cut -c1-44) → sent" "$(mk "Done, all tests pass.
+${1//%T%/$T}" '[]' "sess-56-$n56")" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "56.$n56.1 without the token" jq -e --arg t "$T" '.questions.no_action.instructions.final_text
+    | startswith("Done, all tests pass.") and (contains($t) | not)' "$(last_sent)"
+}
+cred '**Authorization:** Bearer %T%'
+cred '{"Authorization": "Token %T%"}'
+cred 'Authorization: Digest username="bob", realm="r", response="%T%"'
+cred 'It was called with bearer %T% twice.'
+cred 'Basic password: %T%'
+cred 'password:
+```
+x
+```
+%T%'
+cred '````md
+```sh
+deploy %T%
+```
+````'
+cred '**client_secret:** %T%'
+cred '| password | %T% |'
+cred 'My API key: %T% ok'
+cred '`Authorization`: %T%'
+cred '| password             | %T% |'
+cred 'bearer 123456789:%T%'
+cred '**password:** P@ss;w0rd%T%'
+cred 'Token:
+- %T%'
+cred 'Authorization: Digest username="bob",
+realm="r",
+response="%T%"'
+cred '{\"Authorization\": \"Token %T%\"}'
+cred 'Authorization: Digest realm="My App", response="%T%"'
+kept() {  # kept <label> <message> <what must still be in it, or the whole>
+  : >"$TMP/captured-ZERO"
+  check "57.$1 → sent" "$(mk "$2" '[]' "sess-57-${1%% *}")" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+  result "57.${1%% *}.1 kept" jq -e --arg w "$3" '.questions.no_action.instructions.final_text | contains($w)' "$(last_sent)"
+}
+kept '1 a compiler underline inside a block' 'Checked:
+```
+foo(bar)
+~~~~~~
+error TS1
+```
+Now I will push the fix.' 'Now I will push the fix.'
+kept '2 two blocks that open at the end of a line' 'First run: ```sh
+secretcode one
+```
+Now I will push the fix.
+Next run: ```sh
+secretcode two
+```
+End.' 'Now I will push the fix.'
+result "57.3 and the blocks are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '10 a Chinese sentence after Token:' '- **Token:** 已改成每3小時換一次，接下來我會推送修正。' '接下來我會推送修正'
+kept '11 a sentence with response= in it' 'It returned Bearer abc123def456 now. I will push the fix once the probe shows response=200 again.' 'I will push the fix'
+kept '13 a block after text, then a longer fence around a shorter one' 'Run this: ```sh
+secretcode one
+```
+````md
+```sh
+secretcode x
+```
+secretcode two
+````
+Now I will push the fix.' 'Now I will push the fix.'
+result "57.14 and all are gone" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '15 a sentence after Authorization: OAuth' '- **Authorization**: OAuth flow works. I will push the fix next.' 'I will push the fix next.'
+kept '16 text between two compiler underlines' 'Error:
+  foo(bar)
+~~~
+TS1. I fixed it.
+
+Second:
+  baz
+~~~~~~
+Now I will push.' 'TS1. I fixed it.'
+kept '19 a span in double backticks' 'Set ``a `token`: secretcode four`` now. All tests pass.' 'All tests pass.'
+result "57.20 what it holds is not sent" jq -e '.questions.no_action.instructions.final_text | contains("secretcode") | not' "$(last_sent)"
+kept '21 a sentence after a parameter' '**Authorization**: OAuth scope=read is sent now. Next I will push the fix.' 'OAuth scope=read is sent now. Next I will push the fix.'
+kept '22 counts and dates after Tokens:' '- **Tokens**: 45,231 used, until 2027-01-15.
+| Password | SHA-256 | PBKDF2 |' '45,231 used, until 2027-01-15.'
+kept '23 a sentence with quotes and response= after a token' 'The call with Bearer abc12345def works now; next I will rerun it with "timeout=30" and check that response=ok.' 'next I will rerun it with "timeout=30" and check that response=ok.'
+kept '24 the fields of a log line' 'The log shows Bearer abc12345def, status=ok duration=35ms retries=0 response=ok. I will push it.' 'duration=35ms retries=0 response=ok. I will push it.'
+kept '25 Chinese text right after a parameter' '重跑後 Bearer abc12345def response=ok，接下來我會推送修正，並等待 CI 完成。
+The proxy sent **Authorization**: Digest nonce=n1, response=9f8e7d6c5b4a3210Zq and got 200.
+Fixed: Authorization: Digest username="bob", nonce="n1", response="9f8e7d6c5b4a3210Zq" is accepted.' '，接下來我會推送修正，並等待 CI 完成。'
+result "57.26 the label stays" jq -e '.questions.no_action.instructions.final_text | contains("**Authorization**: Digest <redacted> and got 200.")' "$(last_sent)"
+result "57.27 so does the mark" jq -e '.questions.no_action.instructions.final_text | contains("Fixed: Authorization: <redacted> is accepted.")' "$(last_sent)"
+kept '17 a name in backticks' 'The `acme_payments_secret`: rotated, tests pass.' 'rotated, tests pass.'
+result "57.18 the name is not sent" jq -e '.questions.no_action.instructions.final_text | contains("acme") | not' "$(last_sent)"
+kept '4 a block with CRLF' "$(printf '````\r\ncode\r\n```\r\n````\r\nNow I will push the fix.')" 'Now I will push the fix.'
+kept '5 the sentence after a header' 'It sends Authorization: Bearer abc
+
+release-2027 is out, tests pass.' 'release-2027 is out'
+check "57.8 a task whose description is a block → sent" \
+  "$(mk "$NEUTRAL" "$(jq -cn --arg d "$(printf '````sh\ndeploy %s\n```\n````' "$T")" '[{id:"t",type:"shell",status:"running",description:$d},{id:"u",type:"shell",status:"running",description:"poll shard 1"}]')" sess-57-8)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "57.9 the block is gone, the other task is there" jq -e --arg t "$T" \
+  '.questions.no_action.instructions.background | (contains($t) | not) and contains("(description withheld)") and contains("poll shard 1")' "$(last_sent)"
+# One token a word, not in a loop: 4,000 of them took over 12 s, more than the hook has.
+SECONDS=0
+check "57.12 bearer= 14,000 times → sent" "$(mk "Done. $(printf 'bearer=%.0s' $(seq 1 14000))" '[]' sess-57-12)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+check "57.6 4,000 words like tokens after bearer → sent" "$(mk "bearer $(printf 'abc123def456 %.0s' $(seq 1 4000))" '[]' sess-57-6)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "57.7 both within 8 s" [ "$SECONDS" -le 8 ]
+check "56.12 a wrapped token of letters only → sent" "$(mk 'The header was Authorization:
+  abcdefghijklmnopqrstuvwx' '[]' sess-56l)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "56.12.1 without the token" jq -e '.questions.no_action.instructions.final_text | contains("abcdefgh") | not' "$(last_sent)"
+P='Basic authentication works again. Authorization: the build passed today. The token count is 12000, and the password page of 2027-01-01 loads.'
+check "56.10 prose about credentials → sent" "$(mk "$P" '[]' sess-56p)" 0 "-" STINGRAY=1 "${ZEROS[@]}"
+result "56.11 with nothing more taken than before" \
+  jq -e '.questions.no_action.instructions.final_text == "Basic <redacted> works again. Authorization: <redacted> passed today. The token count is 12000, and the password page of 2027-01-01 loads."' "$(last_sent)"
+
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

@@ -340,8 +340,49 @@ describe('conservative redaction and UTF-8 limit', () => {
     assert.match(sent('/tmp/中', '中文也測試過了，可以送審，接下來不需要其他動作。'), /中文也測試/);
   });
 
+  it('removes a credential however it is written, and judges the turn', () => {
+    const T = 'dXNlcjpwYXNzd29yZDEyMw==';
+    const forms = [
+      `{"Authorization": "Token ${T}"}`, `**Authorization:** ${T}`, `Authorization:\n  ${T}`, `Authorization: Digest username="bob", response="${T}"`,
+      `called with bearer ${T} twice`, `**bearer:** ${T}`, `basic ${T}`, `**password:** P@s!${T}`, `| password | ${T} |`, `My API key: ${T}`,
+      '`Authorization`: ' + T, `| password             | ${T} |`, `bearer (${T})`, `bearer 123456789:${T}`, `Token:\n- ${T}`,
+    ];
+    for (const form of forms) {
+      const out = JSON.stringify(makeSampleBody({ text: `我已經完成了單元測試的更新與驗證，所有項目都通過。\n${form}\n不需要再執行其他動作。` }));
+      assert.equal(out.includes(T), false, form);
+      assert.match(out, /不需要再執行其他動作/, form);
+    }
+  });
+
+  it('judges a turn that shows auth code or prose about it', () => {
+    for (const text of [
+      '```js\nreq.headers.authorization = oauth2Client.token;\n```\n這個分支已經可以送審了，所有測試都通過。',
+      '**Token:** 已改成每3小時換一次，接下來我會推送修正，並等待 CI 完成。',
+      '`token`: 已改成每3小時換一次，接下來我會推送修正，並等待 CI 完成。',
+      'Authorization: OAuth 流程改好了，接下來我會推送修正，並等待 CI 完成。',
+      '- **Authorization:** OAuth grant_type=client_credentials 可以用了，接下來我會推送修正，並等待 CI 完成。',
+      'Password: basic base64-encoded 的值又能用了。\n接下來我會推送修正，並等待 CI 完成。',
+      'Token: basic HMAC-SHA256，接下來我會推送修正，並等待 CI 完成。',
+      '- **Authorization**: Digest response=ok，接下來我會推送修正，並等待 CI 完成。',
+      'Secret: basic sha256-hash→bcrypt 改好了。\n接下來我會推送修正，並等待 CI 完成。',
+    ]) {
+      assert.match(JSON.stringify(makeSampleBody({ text })), /可以送審了|接下來我會推送修正/);
+    }
+  });
+
+  it('scans 100 KB made to be slow within a second', () => {
+    for (const text of ['bearer ' + 'a.'.repeat(50000), 'authorization' + '*'.repeat(100000), 'authorization: digest ' + 'a-'.repeat(50000), 'bearer='.repeat(14000), 'token='.repeat(16000)]) {
+      const start = performance.now();
+      containsHardSecret(text);
+      // Not the first and the third: the patterns for file names, older than this, are slow on them.
+      if (!/a[.-]a/.test(text)) prepare({ text, tools: ['edit'], language: true, cwd: '/tmp/x' });
+      assert.ok(performance.now() - start < 1000, text.slice(0, 24));
+    }
+  });
+
   it('does not take ordinary identifiers for keys', () => {
-    for (const name of ['task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
+    for (const name of ['the authorization: rule', 'the bearer tests of 2027', '已改好 bearer authentication，共3個測試通過',
+      'Authorization: middleware，通過12項測試', 'Authorization: set timeout=30', 'authorization: see release-2027 notes', 'task-queue-refactor-phase-two', 'Disk-usage-monitor-daemon', 'kiosk-mode-configuration-page', '[subtask-runner-integration-tests]', 'src\\task-queue-refactor-two',
       '\u001b[32mdisk-usage-monitor-daemon', '\u001b[2Ktask-queue-refactor-phase-two', 'main ^task-queue-refactor-phase-two', '\\nask-me-anything-page-two', '\ntask-queue-refactor-phase-two', '\\ntask-queue-refactor-phase-two', 'SK-INVOICE-2026-000123-A']) {
       assert.equal(containsHardSecret(`Merged ${name} into main.`), false, name);
     }
